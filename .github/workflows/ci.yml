@@ -103,7 +103,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - uses: supabase/setup-cli@v1
+      - uses: supabase/setup-cli@v3
         with:
           # Pinned: CLI v3 rejects [inbucket] in supabase/config.toml.
           version: 2.122.1
