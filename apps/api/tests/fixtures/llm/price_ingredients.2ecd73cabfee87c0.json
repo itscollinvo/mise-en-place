@@ -1,0 +1,13 @@
+{
+  "response": {
+    "prices": [
+      { "name": "yellow onion", "package_price_cents": 349, "confidence": 0.7 },
+      { "name": "whole milk", "package_price_cents": 429, "confidence": 0.8 },
+      { "name": "saffron", "package_price_cents": 1250000, "confidence": 0.2 }
+    ]
+  },
+  "usage": {
+    "input_tokens": 168,
+    "output_tokens": 58
+  }
+}
