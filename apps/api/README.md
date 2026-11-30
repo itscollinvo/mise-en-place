@@ -55,6 +55,41 @@ Both need a bearer token. The id always comes from the verified token, never the
 | GET | `/v1/profile` | The caller's profile, or 404 `not_found` if none exists |
 | PUT | `/v1/profile` | Upsert. Validates household_size 1-12, `weekly_budget_cents` > 0 (integer cents), 5-digit `zip`, diet and allergy enums, dislikes as ingredient uuids, cuisines from the controlled vocabulary. Sets `onboarded_at` on first save |
 
+## Recipe endpoints
+
+All need a bearer token. The owner always comes from the token. A recipe that is not the caller's
+returns 404 `not_found` (never 403), the same as one that does not exist. The API uses the service
+role, so every query in `mise.db.recipes` filters on `user_id`.
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/v1/recipes?cuisine=&q=&source_type=&cursor=&limit=` | Caller's recipes, newest first. `limit` 1-100, default 20. Response `{items, next_cursor}`; pass `next_cursor` back as `cursor` (opaque; a bad one is 400) |
+| POST | `/v1/recipes` | Create a manual recipe (`source_type='manual'`), 201 with the full recipe |
+| GET | `/v1/recipes/{id}?servings=` | Detail with ingredients and steps. `servings` (1-24) returns scaled quantities without saving; `servings` in the response is the target and `scaled_from_servings` the stored value. 422 `cannot_scale` if the recipe has no servings |
+| PATCH | `/v1/recipes/{id}` | Edit any field. Only sent fields change; `null` clears nullable ones. `ingredients` and `steps`, when sent, replace the whole list |
+| DELETE | `/v1/recipes/{id}` | 204. 409 `conflict` if a meal plan still uses it |
+
+Validation: `servings` 1-24 (optional), `qty` >= 0 with at most 3 decimal places (extra places are
+rounded half up; sent as a number), at least one ingredient and one step on create. `unit` is free
+text stored as given (max 32 chars); `COMMON_UNITS` in `mise.schemas.recipes` is only a suggestion
+list for the editor. Each ingredient line has `raw_text`, `qty`, `unit`, `prep_note`, `optional`.
+
+Responses include, per ingredient, `ingredient_id`, `canonical_name` and `match_status`
+(`matched` or `unmatched`).
+
+**Canonicalization** (`mise.recipes.canonicalize`, SSD 4.4 steps 1 and 2): the name is lowercased
+and tried against `ingredients.name` and `aliases` (then a naive singular form), then matched by
+trigram: `name OPERATOR(extensions.%) q`, `extensions.similarity`, accepted at similarity >= 0.55
+with a lead of >= 0.1 over the runner-up. Anything else is `unmatched`: `ingredient_id` is null
+and `raw_text` is kept. LLM disambiguation is not part of this yet. On PATCH, a line sent with its
+existing `id` and an unchanged name keeps its match; changed or new lines are re-canonicalized.
+
+**Scaling** (`mise.recipes.scale`): `qty * target / stored`, in `Decimal`, rounded half up to 3
+places once at the end. Missing quantities stay missing. The client shows fractions.
+
+Ingredient names are never logged, only counts. `tests/test_recipes_db.py` (`-m db`) needs a
+database with migrations and `supabase/seed.sql` applied.
+
 ## Job queue and worker
 
 Background work runs through the Postgres `jobs` table (SSD 1.2, 4.5). There is no HTTP endpoint
