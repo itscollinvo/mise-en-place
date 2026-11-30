@@ -38,6 +38,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/prices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Prices */
+        get: operations["getPrices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/prices/overrides/{ingredient_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Price Override */
+        put: operations["putPriceOverride"];
+        post?: never;
+        /** Delete Price Override */
+        delete: operations["deletePriceOverride"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/profile": {
         parameters: {
             query?: never;
@@ -81,6 +116,68 @@ export interface components {
         Me: {
             /** Id */
             id: string;
+        };
+        /** PriceOverrideIn */
+        PriceOverrideIn: {
+            /** Package Price Cents */
+            package_price_cents: number;
+            /** Package Size */
+            package_size?: number | null;
+            /** Package Unit */
+            package_unit?: string | null;
+            /** Store Label */
+            store_label?: string | null;
+        };
+        /** PriceOverrideOut */
+        PriceOverrideOut: {
+            /**
+             * Ingredient Id
+             * Format: uuid
+             */
+            ingredient_id: string;
+            /** Package Price Cents */
+            package_price_cents: number;
+            /** Package Size */
+            package_size: number | null;
+            /** Package Unit */
+            package_unit: string | null;
+            /** Store Label */
+            store_label: string | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** PriceQuoteOut */
+        PriceQuoteOut: {
+            /** Confidence */
+            confidence: number;
+            /** Expires At */
+            expires_at: string | null;
+            /**
+             * Ingredient Id
+             * Format: uuid
+             */
+            ingredient_id: string;
+            /** Package Price Cents */
+            package_price_cents: number;
+            /** Package Size */
+            package_size: number;
+            /** Package Unit */
+            package_unit: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "user" | "llm" | "seed";
+        };
+        /** PricesOut */
+        PricesOut: {
+            /** Quotes */
+            quotes: components["schemas"]["PriceQuoteOut"][];
+            /** Zip3 */
+            zip3: string;
         };
         /**
          * ProfileIn
@@ -218,6 +315,102 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Me"];
+                };
+            };
+        };
+    };
+    getPrices: {
+        parameters: {
+            query: {
+                zip: string;
+                ingredient_ids: string[];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PricesOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    putPriceOverride: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ingredient_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PriceOverrideIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PriceOverrideOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    deletePriceOverride: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ingredient_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
