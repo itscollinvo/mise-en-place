@@ -23,6 +23,22 @@ The home page (`/`) renders `OnboardingGate`, which calls `GET /v1/profile` for 
 
 Known gap: `dislikes` in the API is a list of canonical ingredient UUIDs, and the API has no ingredient lookup, so this flow cannot offer a dislikes picker yet. Existing dislikes are kept on save.
 
+## Library
+
+`/library` (protected by `middleware.ts`) lists the signed-in user's recipes (docs/PRD.md US-9, docs/SSD.md section 8.1). It is one screen on mobile, with no horizontal page scroll.
+
+- Name search: a text field that sends `q` after a 300 ms pause, or at once on Enter. Max 100 characters.
+- Cuisine chips: "All" plus the schema's controlled cuisine list. The first 8 show by default, with "More cuisines" for the rest. Sent as `cuisine`.
+- Source chips: All, Video, Link, Manual, AI. Sent as `source_type`.
+- Filters live in the URL (`/library?q=&cuisine=&source=`), so a reload or a shared link keeps them.
+- Cards show the title, cuisine, servings, and a source badge. Each card links to `/recipes/[id]`.
+- "Load more" follows `next_cursor` with TanStack Query `useInfiniteQuery`. The page size is 20.
+- States: loading skeleton; "No recipes yet" when the library is empty; "No recipes match" with a clear button for an active search or filter; an error with a retry.
+
+Endpoint: `GET /v1/recipes` with `cuisine`, `q`, `source_type`, `cursor`, and `limit`, through `createApiClient()` with the Supabase Bearer token. Code: `app/library/page.tsx`, `components/library/` (view and query hook), `lib/library/filters.ts` (URL and query mapping, unit tested).
+
+Known gap: the library has no ingredient search. docs/PRD.md US-9 says "or ingredient", but `GET /v1/recipes` has no ingredient filter, so this page searches by name only.
+
 ## Auth setup
 
 Sign-in uses Supabase Auth: an email magic link, or Google OAuth. Protected routes (`/library`, `/plan`, `/pantry`, `/settings`) are guarded by `middleware.ts`. Public routes are `/`, `/login`, and `/auth/callback`.
@@ -63,7 +79,7 @@ Never put the service role key in the web app. It belongs to the API only.
 | `pnpm build` | Production build |
 | `pnpm lint` | ESLint |
 | `pnpm typecheck` | `tsc --noEmit` |
-| `pnpm test` | Vitest: auth redirects, onboarding validation and flow, API client, home gate |
+| `pnpm test` | Vitest: auth redirects, onboarding validation and flow, API client, home gate, library view and filters |
 
 ## Layout
 
@@ -73,10 +89,12 @@ middleware.ts        refreshes the Supabase session; redirects signed-out users 
 components/          providers, site header and nav, placeholder page
 components/auth/     login form, sign-out button
 components/onboarding/ onboarding flow, step fields, home-page profile gate
+components/library/  library list view, filter chips, recipes query hook
 lib/supabase/        browser, server, and middleware Supabase clients; env helper
 lib/auth/redirect.ts pure redirect and `next` helpers (unit tested)
 lib/api-client.ts    typed API client (packages/api-client) with the Supabase Bearer token
 lib/onboarding/      onboarding form model: option lists, validation, profile mapping (unit tested)
+lib/library/         library URL and query mapping (unit tested)
 lib/api.ts           legacy apiFetch helper (not used by the onboarding flow)
 components/ui/       shadcn/ui components: button, card, input
 lib/utils.ts         cn() helper
