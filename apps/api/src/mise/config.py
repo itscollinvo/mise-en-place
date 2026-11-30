@@ -15,6 +15,9 @@ class Settings(BaseSettings):
     DATABASE_URL: str | None = Field(default=None, repr=False)
     LLM_BASE_URL: str | None = Field(default=None, repr=False)
     LLM_MODE: Literal["fixture", "live"] = "live"
+    LLM_DAILY_TOKEN_CAP_PER_USER: int = 200_000
+    LLM_TIMEOUT_SECONDS: float = 90.0
+    LLM_RECORD_FIXTURES: bool = False
 
     @property
     def jwks_url(self) -> str:

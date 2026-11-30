@@ -1,0 +1,10 @@
+{
+  "response": {
+    "is_recipe": true,
+    "title": "Garlic noodles"
+  },
+  "usage": {
+    "input_tokens": 48,
+    "output_tokens": 14
+  }
+}
