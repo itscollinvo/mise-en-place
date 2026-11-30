@@ -2,7 +2,39 @@
 
 Next.js 15 (App Router) frontend for Mise en Place. Stack: TypeScript (strict), Tailwind CSS v4, shadcn/ui (base components), TanStack Query, Vitest + React Testing Library, ESLint (flat config, `next/core-web-vitals`).
 
-Scope: app shell and design tokens only. No auth and no API calls yet (auth is JYR-13, API client is JYR-9).
+Scope: app shell, design tokens, and Supabase Auth sign-in (JYR-13). The generated API client is not in yet (JYR-9); until then `lib/api.ts` provides a temporary `apiFetch` helper.
+
+## Auth setup
+
+Sign-in uses Supabase Auth: an email magic link, or Google OAuth. Protected routes (`/library`, `/plan`, `/pantry`, `/settings`) are guarded by `middleware.ts`. Public routes are `/`, `/login`, and `/auth/callback`.
+
+### Environment variables
+
+Copy `.env.example` (repo root) to `apps/web/.env.local` and fill in the values. Only these three names are used by the web app, and all of them are public (they reach the browser):
+
+- `NEXT_PUBLIC_SUPABASE_URL`
+- `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+- `NEXT_PUBLIC_API_URL`
+
+Never put the service role key in the web app. It belongs to the API only.
+
+### Supabase dashboard (one time per project)
+
+1. **Authentication > Providers > Email:** enable the Email provider. Magic links use it. Leave "Confirm email" on.
+2. **Authentication > Providers > Google:** enable Google. Paste the Client ID and Client Secret from a Google OAuth client (see below).
+3. **Authentication > URL Configuration > Redirect URLs:** add both of these:
+   - `http://localhost:3000/auth/callback`
+   - `https://<production-domain>/auth/callback`
+   
+   The app sends `?next=` on this URL. If Supabase rejects the query string, add `http://localhost:3000/**` and the matching production pattern instead.
+4. **Authentication > URL Configuration > Site URL:** set it to the production URL (or `http://localhost:3000` for local-only work).
+
+### Google OAuth client (Google Cloud Console)
+
+1. Create or select a project. Configure the OAuth consent screen (External, app name "Mise en Place").
+2. **APIs & Services > Credentials > Create credentials > OAuth client ID**, type **Web application**.
+3. Under **Authorized redirect URIs**, add the Supabase callback URL shown in the Google provider settings in Supabase. It has the form `https://<project-ref>.supabase.co/auth/v1/callback`. Do not add the app's `/auth/callback` here.
+4. Copy the Client ID and Client Secret into the Supabase Google provider.
 
 ## Scripts
 
@@ -17,8 +49,13 @@ Scope: app shell and design tokens only. No auth and no API calls yet (auth is J
 ## Layout
 
 ```
-app/                 routes: /, /library, /plan, /pantry, /settings (placeholders)
+app/                 routes: /, /login, /auth/callback, /library, /plan, /pantry, /settings
+middleware.ts        refreshes the Supabase session; redirects signed-out users from protected routes
 components/          providers, site header and nav, placeholder page
+components/auth/     login form, sign-out button
+lib/supabase/        browser, server, and middleware Supabase clients; env helper
+lib/auth/redirect.ts pure redirect and `next` helpers (unit tested)
+lib/api.ts           temporary apiFetch with the Bearer token (replaced by JYR-9)
 components/ui/       shadcn/ui components: button, card, input
 lib/utils.ts         cn() helper
 styles/globals.css   Tailwind import, design tokens, base styles

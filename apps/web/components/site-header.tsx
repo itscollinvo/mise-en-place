@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { SignOutButton } from "@/components/auth/sign-out-button";
 import { DesktopNav } from "@/components/site-nav";
 
 export function SiteHeader() {
@@ -12,7 +13,10 @@ export function SiteHeader() {
         >
           Mise en Place
         </Link>
-        <DesktopNav />
+        <div className="flex items-center gap-2 md:gap-4">
+          <DesktopNav />
+          <SignOutButton />
+        </div>
       </div>
     </header>
   );
