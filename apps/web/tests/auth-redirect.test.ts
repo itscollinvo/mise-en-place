@@ -12,6 +12,12 @@ describe("onboarding route", () => {
 });
 
 describe("getAuthRedirect", () => {
+  it("guards the recipe detail route", () => {
+    expect(getAuthRedirect({ pathname: "/recipes/abc", search: "", authenticated: false })).toBe(
+      "/login?next=%2Frecipes%2Fabc",
+    );
+  });
+
   it("redirects signed-out users from protected routes to /login with next", () => {
     expect(getAuthRedirect({ pathname: "/plan", search: "", authenticated: false })).toBe(
       "/login?next=%2Fplan",
