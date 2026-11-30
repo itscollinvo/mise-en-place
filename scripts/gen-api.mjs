@@ -1,25 +1,31 @@
 // Exports the OpenAPI spec from the API, then generates TS types.
-// mise.export_openapi lands in JYR-9; until then this exits with a message.
+// Equivalent to:
+//   uv run python -m mise.export_openapi > packages/api-client/openapi.json
+//   openapi-typescript packages/api-client/openapi.json -o packages/api-client/src/schema.d.ts
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
-
-if (!existsSync("apps/api/src/mise/export_openapi.py")) {
-  console.error(
-    "gen:api: module mise.export_openapi does not exist yet (lands in JYR-9). Nothing to generate."
-  );
-  process.exit(1);
-}
+import { mkdirSync, writeFileSync } from "node:fs";
 
 const run = (cmd, args, opts = {}) => {
-  const r = spawnSync(cmd, args, { stdio: "inherit", shell: true, ...opts });
-  if (r.status !== 0) process.exit(r.status ?? 1);
+  const r = spawnSync(cmd, args, { shell: true, encoding: "utf8", ...opts });
+  if (r.status !== 0) {
+    process.stderr.write(r.stderr ?? "");
+    process.exit(r.status ?? 1);
+  }
+  return r.stdout;
 };
 
-run("uv", ["run", "python", "-m", "mise.export_openapi"], { cwd: "apps/api" });
+const spec = run("uv", ["run", "python", "-m", "mise.export_openapi"], {
+  cwd: "apps/api",
+});
+mkdirSync("packages/api-client/src", { recursive: true });
+writeFileSync("packages/api-client/openapi.json", spec.replace(/\r\n/g, "\n"));
+
 run("pnpm", [
-  "dlx",
+  "--filter",
+  "@mise/api-client",
+  "exec",
   "openapi-typescript",
-  "packages/api-client/openapi.json",
+  "openapi.json",
   "-o",
-  "packages/api-client/src/schema.d.ts",
+  "src/schema.d.ts",
 ]);
