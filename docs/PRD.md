@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Draft v1 · 2026-11-30 |
+| **Status** | Draft v1.1 · 2026-11-30 · $0 stack |
 | **Owner** | Collin Vo |
 | **Type** | Portfolio project (built to production quality, may launch later) |
 | **Companion doc** | [SSD.md](./SSD.md): system design |
@@ -127,11 +127,11 @@ The general consumer, with household size as a setting.
 
 ## 7. Non-functional requirements
 - **Performance:** the planner returns in under 5 s (p95). Tier-1 extraction takes under 15 s; Tier-2 takes under 90 s for a 3-minute video.
-- **Cost:** under $10/mo total at development scale. Use Haiku by default, escalate to Sonnet only on low confidence, cache aggressively, and limit each user to 15 imports per day.
+- **Cost:** $0 total. Every service runs on a free tier, and the LLM runs locally on the free VM. Cache aggressively, and limit each user to 15 imports per day.
 - **Privacy:** store ZIP only, never GPS. Allergies and diet are visible only to their owner (row-level security) and never logged. The app deletes all of a user's data on request.
 - **Accessibility:** WCAG 2.2 AA, mobile-first, usable one-handed in a grocery store.
 - **Compliance:** personal-use extraction of public content only. Store no media. Credit and link the original creator on every imported recipe.
-- **Quality:** CI-gated lint, typecheck, and tests. Solver and extraction have unit tests with recorded fixtures.
+- **Quality:** CI-gated lint, typecheck, and tests. Solver and extraction have unit tests with recorded fixtures. Deploys run from `master` only after CI passes.
 
 ## 8. UX principles and design direction
 - **Warm, editorial kitchen:** cream and herb-green palette, serif display headings, and generous whitespace. It should feel like a cookbook, not a spreadsheet.
@@ -149,7 +149,7 @@ The general consumer, with household size as a setting.
 | Plans with ≥ 1 leftover chain (library ≥ 10 recipes) | ≥ 80% |
 | Ingredient packages fully used, versus naive per-recipe buying | +25% |
 | Time from paste to recipe (Tier 1, p50) | < 10 s |
-| LLM cost per imported recipe | < $0.005 |
+| Tier 1 import time on the free VM (p50) | < 60 s |
 
 ## 10. Release plan
 
@@ -158,7 +158,7 @@ The general consumer, with household size as a setting.
 | **M0: Foundations** | Monorepo, CI, Supabase (auth and schema), design tokens, app shell |
 | **M1: Recipe library** | Manual and URL recipes, editor, canonical ingredients |
 | **M2: Video import** | Tiers 1 to 3, job queue, progress UI, cache |
-| **M3: Pricing and pantry** | LLM price provider, overrides, pantry |
+| **M3: Pricing and pantry** | Seeded prices with LLM estimates as fallback, overrides, pantry |
 | **M4: Planner** | CP-SAT solver, leftover chains, AI-fill, plan UI, swap and lock |
 | **M5: Grocery list** | Merge, package rounding, check-off, export and share |
 | **M6: Polish and demo** | Onboarding, empty states, accessibility pass, seeded demo account, deploy |
@@ -171,8 +171,8 @@ The general consumer, with household size as a setting.
 | TikTok and Instagram block or change scraping | Tiered fallback ending in manual paste. Pin and update yt-dlp. Contract tests with recorded fixtures. |
 | LLM price estimates are inaccurate | Label them as estimates, honor user overrides, and replace them with Kroger prices in Phase 2 |
 | Allergen missed by extraction | Hard filter, an explicit disclaimer, and an "Ingredients verified" toggle per recipe |
-| Whisper RAM and CPU on a free host | Small int8 model, one concurrent job, and the option to disable Tier 2 by flag |
-| LLM costs exceed the cap | Haiku default, URL cache, prompt caching, and per-user limits |
+| Whisper RAM and CPU on a free host | Base int8 model, one concurrent job, and the option to disable Tier 2 by flag |
+| Local model too slow on the free VM | 3B model with constrained output, a benchmark gate before launch (SSD §9.1), URL cache, one job at a time, and per-user limits |
 
 ## 12. Open questions
 - Should leftover chains ever span two days (e.g. Monday to Wednesday)? The MVP spans one day only.

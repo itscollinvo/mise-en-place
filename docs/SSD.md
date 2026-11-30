@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Draft v0.1 (MVP) |
+| **Status** | Draft v0.2 (MVP, $0 stack) |
 | **Date** | 2026-11-30 |
 | **Companion doc** | [PRD.md](./PRD.md) |
 | **Scope** | MVP: video/URL/manual recipe import → budget-aware 7-dinner weekly plan with leftover reuse → grocery list export. US / USD / imperial. |
@@ -25,9 +25,10 @@ flowchart LR
     W[apps/web<br/>Next.js 15 App Router]
   end
 
-  subgraph "Fly.io / Render"
+  subgraph "Oracle Cloud Always Free VM (Docker Compose)"
     A[apps/api<br/>FastAPI]
     K[apps/api worker<br/>extraction + planner jobs]
+    L[llm: llama.cpp server<br/>Qwen2.5-3B-Instruct Q4_K_M]
   end
 
   subgraph Supabase
@@ -36,7 +37,6 @@ flowchart LR
     ST[Storage<br/>recipe images only]
   end
 
-  AN[Anthropic API<br/>Haiku 5.5 / Sonnet 5.5]
   SRC[TikTok / Instagram /<br/>Facebook / YouTube]
 
   U --> W
@@ -46,8 +46,8 @@ flowchart LR
   A -- "SQLAlchemy (service role)" --> DB
   K -- "jobs: SELECT … FOR UPDATE SKIP LOCKED" --> DB
   K -- "yt-dlp / transcript / faster-whisper" --> SRC
-  A --> AN
-  K --> AN
+  A --> L
+  K --> L
   A --> ST
 ```
 
@@ -58,10 +58,11 @@ flowchart LR
 | Frontend | Next.js 15 (App Router, TS), Tailwind, shadcn/ui, TanStack Query | Mobile-first SSR/CSR, deploys to Vercel for free |
 | Backend | FastAPI (Python 3.12), SQLAlchemy 2.0 (async), Alembic-free; migrations live in `supabase/migrations` | yt-dlp, faster-whisper, and OR-Tools are all native to Python |
 | DB / Auth / Storage | Supabase (Postgres 15, Auth, Storage) | Free tier; RLS protects per-user sensitive data |
-| Job queue | Postgres table `jobs` + `FOR UPDATE SKIP LOCKED` | No Redis, which keeps the $0–10/mo cap |
-| LLM | `claude-haiku-5-5` by default; escalate to `claude-sonnet-5-5` on low confidence | Cost cap |
-| Planner | OR-Tools CP-SAT (hard constraints) + Claude (notes and explanation) | Deterministic, testable budget math |
+| Job queue | Postgres table `jobs` + `FOR UPDATE SKIP LOCKED` | No Redis, so the stack stays at $0 |
+| LLM | Qwen2.5-3B-Instruct (Q4_K_M GGUF) served by llama.cpp on the VM, with JSON-schema constrained output | No API spend. Fast enough on 4 CPU cores, and benchmarked before launch (§9.1) |
+| Planner | OR-Tools CP-SAT (hard constraints) + the local LLM (notes and explanation) | Deterministic, testable budget math |
 | Contract | OpenAPI → `packages/api-client` (openapi-typescript + openapi-fetch) | Clean backend/frontend agent boundary |
+| Hosting | Vercel Hobby (web), Oracle Cloud Always Free VM (API, worker, LLM), Supabase Free (DB, auth, storage), GitHub Actions (CI/CD) | Every piece is free. The deploy pipeline is in §10.6. |
 
 **Schema migrations:** `supabase/migrations/*.sql` is the single source of truth, applied with the Supabase CLI. SQLAlchemy models mirror it, and a CI test diffs the models against the DB. There is no Alembic, which avoids two migration systems.
 
@@ -239,7 +240,7 @@ create type ingredient_category as enum ('produce','meat_seafood','dairy_eggs','
 | platform | platform | |
 | status | job_status | |
 | tier_reached | smallint | 1, 2, or 3 |
-| model_used | text | `claude-haiku-5-5` / `claude-sonnet-5-5` |
+| model_used | text | `qwen2.5-3b-instruct-q4km`, or `cache` / `seed` for non-LLM results |
 | confidence | real | |
 | raw_metadata | jsonb | trimmed yt-dlp JSON (title, description, uploader, duration, thumbnail) |
 | transcript | text | nullable |
@@ -302,7 +303,7 @@ create type ingredient_category as enum ('produce','meat_seafood','dairy_eggs','
 | status | plan_status | |
 | solver | text | `cpsat` / `greedy` |
 | relaxed_constraints | text[] | populated when the plan was produced under relaxation |
-| explanation | text | Claude-written summary |
+| explanation | text | LLM-written summary |
 | variety_score | real | |
 | unique (user_id, week_start) where status in ('ready','active') | | |
 
@@ -414,14 +415,14 @@ stateDiagram-v2
 |---|---|---|---|
 | 1a | Metadata: title, description/caption, uploader, duration, thumbnail, chapters | `yt-dlp --skip-download --dump-json --no-playlist` (Python API: `YoutubeDL({'skip_download':True}).extract_info`) | 20 s |
 | 1b | YouTube captions | `youtube-transcript-api` (manual > auto captions, `en`) | 10 s |
-| 2 | Audio → speech-to-text | `yt-dlp -f bestaudio --max-filesize 30M` to a temp dir → `ffmpeg -ac 1 -ar 16000` wav → `faster-whisper` model `small`, `compute_type=int8`, `vad_filter=True`. Videos longer than 15 min are rejected from tier 2 | 180 s total |
+| 2 | Audio → speech-to-text | `yt-dlp -f bestaudio --max-filesize 30M` to a temp dir → `ffmpeg -ac 1 -ar 16000` wav → `faster-whisper` model `base`, `compute_type=int8`, `beam_size=1`, `vad_filter=True`. Videos longer than 15 min are rejected from tier 2 | 180 s total |
 | 3 | User-provided text | The user pastes a caption or comment, or types the recipe | n/a |
 
 **Thin-text heuristic** (decides whether tier 1 is enough before spending an LLM call): the text passes if it has ≥ 3 lines matching a quantity+unit regex (`\d+(\.\d+)?\s*(cup|tbsp|tsp|g|oz|lb|ml|clove|can)`) **or** an "Ingredients" header. Otherwise skip straight to tier 2 (if the duration ≤ 15 min) while still passing the caption along as context.
 
 **Structuring:** the same structurer runs at every tier, with input `{platform, title, caption, transcript?, user_text?}`.
-- Model: `claude-haiku-5-5`, tool-use with a single forced tool `save_recipe` whose input schema is shown below. The system prompt and tool definition are prompt-cached.
-- If `confidence < 0.6` or JSON validation fails, re-run once on `claude-sonnet-5-5`.
+- Model: Qwen2.5-3B-Instruct via llama.cpp's OpenAI-compatible `/v1/chat/completions`. The request sends `response_format: json_schema` with the `save_recipe` schema below, so the output is always valid JSON. The fixed system prompt comes first, so the server reuses its KV cache across calls.
+- If `confidence < 0.6`, mark the draft `needs_input` (tier 3) instead of re-running on a bigger model. A 7B fallback is kept only if the eval set misses its target (§9.1).
 - If `is_recipe_complete=false` and tier < 2, escalate to tier 2. If it's still incomplete after tier 2, go to `needs_input` with the partial draft pre-filled for editing.
 - `is_recipe=false` → `NOT_A_RECIPE` error with a friendly message.
 
@@ -453,7 +454,7 @@ stateDiagram-v2
 For each extracted ingredient `name`:
 1. **Exact or alias match** on `ingredients.name` / `aliases` (lowercased, singularized with `inflect`).
 2. **Trigram match:** `select id, similarity(name, :q) s from ingredients where name % :q order by s desc limit 5`. Accept if the top result has `s ≥ 0.55` and leads the runner-up by ≥ 0.1.
-3. **LLM disambiguation** (batched, one Haiku call per recipe for all unresolved items): give the model the top 5 candidates per item and have it pick a candidate or `"new"`.
+3. **LLM disambiguation** (batched, one local LLM call per recipe for all unresolved items): give the model the top 5 candidates per item and have it pick a candidate or `"new"`.
 4. `"new"`: insert into `ingredients` with LLM-supplied `category`, `default_unit`, `allergens`, `package_size`, and `is_staple`. Flag it `needs_review` for admin. Never leave allergens unset; default to an empty array only when the model is confident.
 5. Convert units to the ingredient's `default_unit` via `pint` (with a custom registry for `clove`, `bunch`, `can`, `pinch`→staple).
 
@@ -507,7 +508,7 @@ class PriceService:
 
 ### 5.2 LLMPriceProvider (MVP)
 
-- Batch up to 60 ingredients per call to `claude-haiku-5-5` with the forced tool `price_ingredients`. Input: zip3, the current month/year, and for each ingredient its name, package size, and unit. Output: `package_price_cents`, `confidence`. The prompt asks for typical **mid-tier US supermarket** prices in that region, not sale or premium prices.
+- Batch up to 20 ingredients per call to the local LLM, with a JSON-schema `price_ingredients` output. The 3B model knows little about current prices, so its estimates are shown as "≈" with low confidence, and seeded prices always take precedence. Input: zip3, the current month/year, and for each ingredient its name, package size, and unit. Output: `package_price_cents`, `confidence`. The prompt asks for typical **mid-tier US supermarket** prices in that region, not sale or premium prices.
 - Results are written to `price_estimates` with `expires_at = now() + 30 days`.
 - A **seed** of national (`'000'`) estimates for all ~400 seed ingredients ships in `seed.sql`, so a new user's first plan needs zero pricing calls.
 - A background job `estimate_prices` warms the region cache the first time a user with a new zip3 onboards.
@@ -545,7 +546,7 @@ Per-meal `est_cost_cents` (for display) = Σ over the meal's ingredients of `cos
 6. Solve CP-SAT (§6.4), time limit 5 s
 7. If INFEASIBLE → relaxation ladder; if still infeasible → greedy (§6.5)
 8. Persist meal_plans/plan_meals, build grocery list (§5.3)
-9. Claude (Haiku): transformation notes + plan explanation (§6.6)
+9. Local LLM: transformation notes + plan explanation (§6.6)
 ```
 Plan generation runs as a `generate_plan` job (it can exceed 3–10 s because of AI-fill). The client polls `GET /plans/{id}` until the status is `ready`.
 
@@ -559,7 +560,7 @@ Plan generation runs as a `generate_plan` job (it can exceed 3–10 s because of
 
 ### 6.3 AI-fill
 
-Haiku (forced tool `propose_recipes`) gets the remaining budget per dinner, the pool's cuisine and texture histogram (to fill gaps), the pantry ingredients to use, the allergies and diet as **hard constraints in the prompt**, and the leftover producers in the pool (so it can propose matching transformers). It returns 6–10 recipes in the `save_recipe` schema with `source_type='ai'`. These go through canonicalization **and the same allergy filter** (the LLM output is never trusted for safety). They're saved to the user's library tagged "AI suggestion" so the user can delete them.
+The local LLM (JSON-schema tool `propose_recipes`) gets the remaining budget per dinner, the pool's cuisine and texture histogram (to fill gaps), the pantry ingredients to use, the allergies and diet as **hard constraints in the prompt**, and the leftover producers in the pool (so it can propose matching transformers). It returns 6–10 recipes in the `save_recipe` schema with `source_type='ai'`. These go through canonicalization **and the same allergy filter** (the LLM output is never trusted for safety). They're saved to the user's library tagged "AI suggestion" so the user can delete them.
 
 ### 6.4 CP-SAT formulation
 
@@ -610,7 +611,7 @@ Used if OR-Tools errors out or times out with no solution. For day 0..6: score e
 
 ### 6.6 LLM post-processing
 
-A single Haiku call takes the 7 meals, the leftover links, and the shared ingredients, and returns:
+A single local LLM call takes the 7 meals, the leftover links, and the shared ingredients, and returns:
 - `transformation_note` for each leftover meal (≤ 2 sentences: how to repurpose the producer's leftovers)
 - `explanation` (≤ 120 words): why this week works, the budget headroom, and the variety highlights
 Failure here is non-fatal. Templated fallback text is used instead.
@@ -728,29 +729,53 @@ Pagination uses opaque cursors (`?cursor=&limit=`, default 20). All write endpoi
 
 ---
 
-## 9. LLM Usage & Cost Controls (target ≤ $10/mo total)
+## 9. LLM Usage, Performance & Cost Controls ($0 stack)
 
 | Call | Model | Freq (dev, ~5 active users) | ~In / Out tokens | Notes |
 |---|---|---|---|---|
-| Structure recipe (tier 1) | Haiku 5.5 | ~150/mo | 2.5k / 1.2k | System prompt + tool cached |
-| Structure recipe (tier 2, transcript) | Haiku 5.5 | ~50/mo | 5k / 1.2k | Transcript truncated to 12k chars |
-| Escalation | Sonnet 5.5 | ≤ 15% of structures | 5k / 1.2k | Only on confidence < 0.6 / invalid |
-| Canonicalize disambiguation | Haiku 5.5 | ~100/mo | 1.5k / 0.3k | Batched per recipe; skipped if all matched |
-| Price estimate batch | Haiku 5.5 | ~20/mo | 2k / 1.5k | 60 ingredients/call; 30-day cache; seeded national prices |
-| AI-fill proposals | Haiku 5.5 | ~20/mo | 3k / 4k | Only when pool is thin |
-| Plan notes + explanation | Haiku 5.5 | ~40/mo | 1.5k / 0.6k | Non-fatal |
+| Structure recipe (tier 1) | Qwen2.5-3B (local) | ~150/mo | 2.5k / 1.2k | Fixed prompt prefix reused via KV cache |
+| Structure recipe (tier 2, transcript) | Qwen2.5-3B (local) | ~50/mo | 5k / 1.2k | Transcript truncated to 6k chars (keeps CPU prefill fast) |
+| Escalation | none in MVP | 0 | — | A 7B model is kept only as a fallback (§9.1) |
+| Canonicalize disambiguation | Qwen2.5-3B (local) | ~100/mo | 1.5k / 0.3k | Batched per recipe; skipped if all matched |
+| Price estimate batch | Qwen2.5-3B (local) | ~20/mo | 2k / 1.5k | 20 ingredients/call; 30-day cache; seeded prices first |
+| AI-fill proposals | Qwen2.5-3B (local) | ~20/mo | 3k / 4k | Only when pool is thin |
+| Plan notes + explanation | Qwen2.5-3B (local) | ~40/mo | 1.5k / 0.6k | Non-fatal |
 
-Exact per-token prices: see the `claude-api` reference at implementation time; the budget is enforced in code rather than assumed.
+No per-token prices apply. The limits below are enforced in code: tokens per user per day, and seconds per job.
 
 **Controls**
-- The `llm/client.py` wrapper is the **only** path to Anthropic. It records tokens in `usage_counters` and enforces `LLM_DAILY_TOKEN_CAP_PER_USER` (default 200k) and a global `LLM_MONTHLY_BUDGET_USD` kill switch. Past the cap it degrades: imports go to tier 3/manual, and plans use templated notes.
-- Prompt caching (`cache_control: ephemeral`) on system prompts and tool schemas.
+- The `llm/client.py` wrapper is the **only** path to the model. It records tokens in `usage_counters`, enforces `LLM_DAILY_TOKEN_CAP_PER_USER` (default 200k), and runs one LLM job at a time per worker so the VM's CPU isn't overloaded. Past the cap it degrades: imports go to tier 3/manual, and plans use templated notes.
+- Stable prompt prefix, so the llama.cpp server reuses its KV cache (`cache_prompt: true`). Decoding is the bottleneck on CPU, so every output token is budgeted.
 - URL-hash draft cache (§4.2), price cache (§5.2), and JSON-LD parsing for blog URLs (no LLM).
 - `IMPORTS_PER_DAY=15`, `PLAN_GENERATIONS_PER_DAY=10` per user.
-- `max_tokens` is set tightly per call (structure: 2000, notes: 800).
+- `max_tokens` is set tightly per call (structure: 900, notes: 300).
 - Tests never hit the API: `LLM_MODE=fixture` replays recorded responses.
 
-**Hosting:** Vercel Hobby ($0), Supabase Free ($0), and the API+worker on a single Fly.io shared-cpu-1x 1–2 GB machine (≈$5–7/mo) or Render Starter. faster-whisper `small` int8 needs ~1 GB RAM. API and worker run as two processes in one machine (`fly.toml` `[processes]`) to save cost.
+**Hosting ($0):** Vercel Hobby for the web app (non-commercial use, which covers a portfolio project), Supabase Free for Postgres, Auth, and Storage, and one Oracle Cloud Always Free Ampere A1 VM (up to 4 OCPU and 24 GB RAM) for the API, the worker, and the llama.cpp server. They run with Docker Compose behind Caddy on a free DuckDNS hostname. Deploy steps are in §10.6.
+
+### 9.1 Model choice and benchmark
+
+**Pick: Qwen2.5-3B-Instruct (Q4_K_M GGUF), served by llama.cpp `llama-server`.** It is the smallest model class that reliably follows an extraction schema, and it fits in about 2.5 GB of RAM. It is much faster than a 7B model on 4 CPU cores, and speed matters more here than peak quality, because every import and plan waits on the model. This choice rests on model sizes and CPU limits, not on measurements. MEP-20 measures it before launch.
+
+| Option | Why not (yet) |
+|---|---|
+| 1.5B | Fastest, but likely too weak for ingredient matching. Use it only as the speed fallback. |
+| 7B | Better quality, but noticeably slower on this CPU. Use it only if the 3B model misses the quality target. |
+| Hosted APIs | Paid, or quota-limited free tiers, which breaks the $0 rule. |
+
+**Benchmark (MEP-20, before launch)** on 30 saved links:
+
+| Metric | Target |
+|---|---|
+| Output is valid JSON | 100% (guaranteed by constrained decoding; verify) |
+| Usable recipe without manual paste | ≥ 75% |
+| Ingredient names match hand labels | ≥ 85% |
+| Tier 1 time per import (p50, on the VM) | ≤ 60 s |
+| Plan notes and explanation (p50) | ≤ 15 s |
+
+**Decision rule:** choose the smallest model that meets every quality target within every time target.
+
+**Server settings:** `--parallel 1`, a fixed system prompt prefix, JSON-schema output, and tight `max_tokens`. One job runs at a time.
 
 ---
 
@@ -759,9 +784,9 @@ Exact per-token prices: see the `claude-api` reference at implementation time; t
 ### 10.1 Security & privacy
 
 - **Location:** only the 5-digit ZIP is stored; pricing uses zip3. The browser Geolocation API is **not** used in the MVP (Phase 2 store locator asks for ZIP too).
-- **Allergies/diet** are sensitive health-adjacent data. They are excluded from logs via a structlog processor that redacts the keys `allergies, diet, dislikes`. They are never sent to analytics, and they're sent to the LLM only in planner/AI-fill prompts (needed). Anthropic API zero-retention is not assumed, so the privacy note in settings discloses LLM processing.
+- **Allergies/diet** are sensitive health-adjacent data. They are excluded from logs via a structlog processor that redacts the keys `allergies, diet, dislikes`. They are never sent to analytics, and they're sent to the LLM only in planner/AI-fill prompts (needed). The model runs on our own VM, so prompts never leave our infrastructure. The privacy note in settings still discloses that the model processes this data.
 - **Account deletion** (`DELETE /me`) cascades all user rows and removes the auth user via the admin API.
-- **Secrets** stay server-side only: `SUPABASE_SERVICE_ROLE_KEY`, `ANTHROPIC_API_KEY`. The web app gets only `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, and `NEXT_PUBLIC_API_URL`.
+- **Secrets** stay server-side only: `SUPABASE_SERVICE_ROLE_KEY`, `LLM_BASE_URL` (the internal llama.cpp address; no API key is needed). The web app gets only `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, and `NEXT_PUBLIC_API_URL`.
 - **SSRF protection** on import: only `http(s)` URLs are allowed. DNS is resolved, private/link-local IP ranges are rejected, redirects are capped, and responses are capped at 5 MB for HTML fetches.
 - **Prompt-injection posture:** captions and transcripts are untrusted. They're sent as user content inside delimiters, the model can only call the forced output tool, and outputs are schema-validated and allergy-filtered server-side.
 - CORS: only the web origin(s). Share tokens are 32-byte URL-safe random, revocable, and expire after 7 days.
@@ -786,24 +811,49 @@ Exact per-token prices: see the `claude-api` reference at implementation time; t
 
 ### 10.4 CI (GitHub Actions, `ci.yml`)
 
-These jobs run in parallel on every PR:
-- **api:** `uv sync` → `ruff check` → `ruff format --check` → `mypy --strict src` → `pytest` (with a Postgres service container and migrations applied)
-- **web:** `pnpm install` → `eslint` → `tsc --noEmit` → `vitest run` → `next build`
-- **codegen-check:** regenerate the OpenAPI client and `git diff --exit-code packages/api-client`
-- **e2e** (on `main` and labeled PRs): Playwright against `next build` + a mocked API
-- **migrations:** `supabase db lint`, plus apply on a fresh DB
+Runs on every PR and on every push to `master`, on GitHub's free Linux runners. The repo is private, so the free plan includes 2,000 Actions minutes a month. A typical PR uses about 10.
 
-Branch protection on `master` requires all of these checks to pass. One PR per Linear issue, with the branch named after the issue (e.g. `collin/mep-12-recipe-extraction`) so Linear auto-links it.
+| Job | Runs when | Steps | Target time |
+|---|---|---|---|
+| `changes` | every run | `dorny/paths-filter` decides which jobs run | < 30 s |
+| `web` | `apps/web/**`, `packages/**` | `pnpm install` (cached) → eslint → `tsc --noEmit` → vitest → `next build` | 3 min |
+| `api` | `apps/api/**`, `packages/**` | `uv sync --frozen` → `ruff check` → `ruff format --check` → `mypy --strict src` → pytest with `LLM_MODE=fixture` (no network) | 3 min |
+| `codegen` | `apps/api/**`, `packages/api-client/**` | `pnpm gen:api` → `git diff --exit-code packages/api-client` | 2 min |
+| `db` | `supabase/**` | `supabase start` (Docker) → `supabase db reset` → pgTAP RLS tests (`supabase test db`) | 6 min |
+| `e2e` | pushes to `master`, or PRs labeled `e2e` | Playwright (390×844 and desktop) against `next build` and the API in fixture mode, with local Supabase | 8 min |
+| `secrets` | every run | gitleaks | 30 s |
+
+- **Dependabot** (free on private repos) opens version and security updates for npm, uv, and GitHub Actions.
+- **CodeQL** is free only for public repos, so it is skipped while the repo is private.
+- **Required checks** on `master` need GitHub Pro for a private repo (R12). Until then, the table above is the merge checklist, or the repo can be made public.
+- **Linear links:** the branch is named by Linear (`collinvo26/jyr-<n>-…`) and the PR title starts with the Linear ID, so Linear links the PR automatically.
 
 ### 10.5 Environments & secrets
 
 | Env | Web | API/worker | DB |
 |---|---|---|---|
 | local | `pnpm dev` | `docker compose up api worker` (or `uv run`) | `supabase start` (local Docker) |
-| preview | Vercel preview per PR | shared staging Fly app | Supabase project `mise-staging` |
-| prod | Vercel prod | Fly app `mise-api` | Supabase project `mise-prod` |
+| preview | Vercel preview per PR | staging compose project on the same VM, started on demand | Supabase project `mise-staging` |
+| prod | Vercel prod | compose project `mise` on the Oracle VM, behind Caddy | Supabase project `mise-prod` |
 
-Secrets live in Vercel env, Fly secrets, and GitHub Actions secrets. `.env.example` is committed in each app, and `.env*` is gitignored.
+Secrets live in Vercel env, the VM's `.env` (never in git), and GitHub Actions secrets (deploy key and Supabase token). `.env.example` is committed in each app, and `.env*` is gitignored.
+
+### 10.6 CD: deploy on merge to `master`
+
+`deploy.yml` runs after `ci.yml` passes on `master`. A concurrency group (`prod-deploy`, `cancel-in-progress: false`) stops deploys from overlapping.
+
+1. **Database:** `supabase db push` applies new migrations to `mise-prod`. It uses the `SUPABASE_ACCESS_TOKEN`, `SUPABASE_DB_PASSWORD`, and `SUPABASE_PROJECT_REF` secrets.
+2. **API, worker, and LLM on the Oracle VM:** `appleboy/ssh-action` (open source) connects with a deploy key. It writes the current release to `.previous_sha`, then runs `git fetch && git reset --hard $GITHUB_SHA && docker compose up -d --build api worker llm`.
+3. **Health check:** the job calls `GET /v1/health` through the public hostname. If the check fails, the VM resets to `.previous_sha` and the job fails.
+4. **Web:** Vercel's GitHub integration deploys `master` to production. No workflow is needed.
+5. **Keep-alive:** a weekly scheduled run calls the Supabase REST API, so the free project doesn't pause (R11).
+
+**One-time host setup (free):**
+- An Oracle Cloud Always Free Ampere A1 VM (up to 4 OCPU and 24 GB RAM across Always Free ARM instances), with Ubuntu, Docker, and Docker Compose.
+- HTTPS through Caddy and Let's Encrypt, on a free DuckDNS subdomain. No paid domain is needed.
+- Runtime secrets live in the VM's `.env`, which is never committed. GitHub holds only the deploy key and the Supabase token.
+- Images are built on the VM, not pushed to GHCR. Private-package storage on the free plan is small (about 500 MB), and an API image with ffmpeg and Whisper may exceed it. Revisit if build times get in the way.
+- Vercel Hobby is for non-commercial use, which covers a portfolio project.
 
 ---
 
@@ -813,7 +863,7 @@ Secrets live in Vercel env, Fly secrets, and GitHub Actions secrets. `.env.examp
 
 - **OAuth2:** client credentials for product and location search. Authorization code with PKCE and the `cart.basic:write` scope for adding to the user's cart. Tokens go in `store_connections (user_id, provider, access_token_enc, refresh_token_enc, expires_at)`, encrypted with pgsodium / Supabase Vault.
 - **Store locator:** `GET /locations?filter.zipCode.near={zip}` → the user picks a store, saved as `profiles.preferred_store_id`.
-- **Product mapping:** `store_product_map (ingredient_id, provider, location_id, product_id, upc, size, price_cents, fetched_at)`. Kroger product search runs on the ingredient name, with Haiku choosing the best match by size. The result is cached.
+- **Product mapping:** `store_product_map (ingredient_id, provider, location_id, product_id, upc, size, price_cents, fetched_at)`. Kroger product search runs on the ingredient name, with the local LLM choosing the best match by size. The result is cached.
 - **Pricing:** `KrogerPriceProvider` implements `PriceProvider`. `PriceService` resolution becomes user override → Kroger (if a store is selected, 1-day TTL) → LLM cache → national. **Nothing else changes.** The planner and grocery list consume `PriceQuote`.
 - **Ordering:** `POST /plans/{id}/grocery-list/checkout?provider=kroger` adds mapped products to the user's Kroger cart (`PUT /cart/add`). The user completes pickup or delivery booking in Kroger's app or site, since the public API does not support placing orders.
 
@@ -835,9 +885,11 @@ Configurable meals (breakfast/lunch), multi-week planning, expiring-pantry prior
 | R2 | LLM-estimated prices are inaccurate | High / Medium | Show "≈" and the confidence; one-tap user overrides that persist; Kroger real prices in Phase 2; budget meter shows a ±10% band |
 | R3 | Allergen missed by extraction or canonicalization | Medium / High | Unmatched ingredients are treated as unsafe for users with allergies; ingredient allergen tags are seeded and curated; mandatory disclaimer acknowledgment; never trust LLM-generated recipes without the server-side filter |
 | R4 | Solver infeasible with small libraries | High (new users) / Medium | AI-fill, relaxation ladder, explicit `min_feasible_budget_cents` messaging, seeded demo recipes on onboarding (optional ~20) |
-| R5 | LLM cost overrun | Low / Medium | Single client wrapper with per-user and global caps, caching, Haiku default, fixture mode in tests |
-| R6 | faster-whisper memory/CPU on a small host | Medium / Medium | `small` int8 model, max 15-min videos, concurrency of 1 for whisper, a 180 s timeout; degrade to tier 3 |
+| R5 | Local model too slow on the free VM | Medium / Medium | 3B model with constrained output, a benchmark gate (§9.1), one job at a time, caching, fixture mode in tests, and a fallback to manual paste |
+| R6 | faster-whisper memory/CPU on a small host | Medium / Medium | `base` int8 model, beam size 1, max 15-min videos, concurrency of 1 for whisper, a 180 s timeout; degrade to tier 3 |
 | R7 | Platform ToS / copyright concerns | Medium / Medium | Personal use, no media stored, creator attribution and backlink, facts-only extraction; no public recipe sharing in the MVP |
 | R8 | Prompt injection via captions | Medium / Low | Forced-tool output, schema validation, server-side safety filters, no tools with side effects |
 | R9 | Unit conversion errors skew costs | Medium / Medium | `pint` with a curated registry, property tests, `grams_per_unit` curation for top-100 ingredients, user-editable quantities |
 | R10 | Backend/frontend agent drift | Medium / Medium | Generated client committed in the same PR as API changes, plus a CI codegen check |
+| R11 | Supabase Free project pauses after 7 days of inactivity | Medium / Low | Weekly keep-alive run in `deploy.yml` (§10.6) |
+| R12 | GitHub Free can't enforce branch protection on a private repo | High / Low | Enforce the CI checks by convention until the repo is public or the plan changes (§10.4) |
