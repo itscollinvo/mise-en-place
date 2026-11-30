@@ -143,7 +143,7 @@ shadcn/ui aliases, derived from the tokens above: `--card`, `--card-foreground`,
 Other values:
 
 - `--radius` is 12px (`rounded-card`). Chips use `rounded-chip` (999px).
-- Fonts: Fraunces for headings (`font-serif`, weights 500 to 700) and Inter for body (`font-sans`). Both load through `next/font/google` in `app/layout.tsx`.
+- Fonts: Fraunces for headings (`font-serif`, weights 500 to 700) and Inter for body (`font-sans`). The Fontsource packages bundle both typefaces with the app.
 - Touch targets are at least 44px (`h-11`, nav links `min-h-14` on mobile).
 
 ## Layout rules
