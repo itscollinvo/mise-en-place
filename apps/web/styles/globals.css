@@ -1,0 +1,120 @@
+@import "tailwindcss";
+
+/*
+ * Design tokens: "warm editorial kitchen" (docs/SSD.md section 8.3).
+ * Light values live on :root, dark values on .dark. When no theme class is
+ * set, the system preference decides (the :root:not(.light) block below).
+ * Tokens are exposed to Tailwind as colors via @theme inline.
+ */
+
+:root {
+  --background: #fbf7ef; /* cream */
+  --foreground: #2a2520; /* ink */
+  --surface: #ffffff;
+  --muted: #7a7063;
+  --primary: #3f6b4a; /* herb green */
+  --primary-foreground: #fbf7ef;
+  --accent: #c8553d; /* tomato */
+  --secondary: #e2b04a; /* saffron */
+  --border: #e8e0d2;
+
+  /* shadcn/ui aliases, derived from the tokens above */
+  --card: #ffffff;
+  --card-foreground: #2a2520;
+  --muted-foreground: #7a7063;
+  --input: #e8e0d2;
+  --ring: #3f6b4a;
+
+  --radius: 0.75rem; /* 12px cards */
+}
+
+:root.dark,
+.dark {
+  --background: #1a1814;
+  --foreground: #f2ede3;
+  --surface: #24211c;
+  --muted: #a89e90;
+  --primary: #7faf88;
+  --primary-foreground: #14201a;
+  --accent: #e07a62;
+  --secondary: #e8c06b;
+  --border: #3a352d;
+
+  --card: #24211c;
+  --card-foreground: #f2ede3;
+  --muted-foreground: #a89e90;
+  --input: #3a352d;
+  --ring: #7faf88;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not(.light) {
+    --background: #1a1814;
+    --foreground: #f2ede3;
+    --surface: #24211c;
+    --muted: #a89e90;
+    --primary: #7faf88;
+    --primary-foreground: #14201a;
+    --accent: #e07a62;
+    --secondary: #e8c06b;
+    --border: #3a352d;
+
+    --card: #24211c;
+    --card-foreground: #f2ede3;
+    --muted-foreground: #a89e90;
+    --input: #3a352d;
+    --ring: #7faf88;
+  }
+}
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-surface: var(--surface);
+  --color-muted: var(--muted);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-accent: var(--accent);
+  --color-secondary: var(--secondary);
+  --color-border: var(--border);
+
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --radius-card: var(--radius);
+  --radius-chip: 999px;
+
+  --font-sans: var(--font-inter);
+  --font-serif: var(--font-fraunces);
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+    min-height: 100dvh;
+    overflow-x: hidden;
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-serif), ui-serif, Georgia, serif;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+}
