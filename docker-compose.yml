@@ -1,0 +1,29 @@
+﻿services:
+  api:
+    build: ./apps/api
+    image: mise-api
+    ports:
+      - "8000:8000"
+    env_file:
+      - path: .env
+        required: false
+
+  worker:
+    image: mise-api
+    command: ["python", "-m", "mise.worker"]
+    env_file:
+      - path: .env
+        required: false
+    depends_on:
+      - api
+
+  # Local LLM server. Start with: docker compose --profile llm up llm
+  # The GGUF model file is mounted from ./models and is NOT in git.
+  llm:
+    image: ghcr.io/ggml-org/llama.cpp:server
+    profiles: ["llm"]
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./models:/models:ro
+    command: ["-m", "/models/model.gguf", "--host", "0.0.0.0", "--port", "8080"]
