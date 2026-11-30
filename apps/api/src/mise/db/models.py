@@ -151,3 +151,40 @@ class RecipeStep(Base):
     position: Mapped[int | None] = mapped_column(SmallInteger)
     text: Mapped[str] = mapped_column(Text)
     timer_seconds: Mapped[int | None] = mapped_column(Integer)
+
+
+_price_source = ENUM("llm", "user", "kroger", name="price_source", create_type=False)
+
+
+class PriceEstimate(Base):
+    """Shared regional cache. Region '000' holds the national seed."""
+
+    __tablename__ = "price_estimates"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    ingredient_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    region: Mapped[str] = mapped_column(CHAR(3))
+    unit: Mapped[str | None] = mapped_column(Text)
+    unit_price_cents: Mapped[int | None] = mapped_column(Integer)
+    package_price_cents: Mapped[int | None] = mapped_column(Integer)
+    source: Mapped[str] = mapped_column(_price_source, server_default=text("'llm'"))
+    confidence: Mapped[float | None] = mapped_column(Float)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class UserPriceOverride(Base):
+    __tablename__ = "user_price_overrides"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    ingredient_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    package_price_cents: Mapped[int] = mapped_column(Integer)
+    package_size: Mapped[Decimal | None] = mapped_column(Numeric)
+    package_unit: Mapped[str | None] = mapped_column(Text)
+    store_label: Mapped[str | None] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

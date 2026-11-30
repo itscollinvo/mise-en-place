@@ -89,6 +89,40 @@ places once at the end. Missing quantities stay missing. The client shows fracti
 
 Ingredient names are never logged, only counts. `tests/test_recipes_db.py` (`-m db`) needs a
 database with migrations and `supabase/seed.sql` applied.
+## Price endpoints
+
+All need a bearer token. Money is integer cents. Overrides are scoped to the token's user.
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/v1/prices?zip=94110&ingredient_ids=<uuid>&ingredient_ids=<uuid>` | Package quotes for canonical ingredients. `zip` must be 5 digits (the first 3 are the region). 1 to 60 ids (422 beyond that), 404 if any id is not in the catalog. Ingredients nobody can price are left out of `quotes` |
+| PUT | `/v1/prices/overrides/{ingredient_id}` | Set the caller's override. Body: `package_price_cents` (> 0), optional `package_size` plus `package_unit` (both or neither), optional `store_label`. 404 for an unknown ingredient |
+| DELETE | `/v1/prices/overrides/{ingredient_id}` | Remove it (204, also when none was set). 404 for an unknown ingredient |
+
+Each quote has `package_price_cents`, `package_size`, `package_unit`, `source` (`user`, `llm` or
+`seed`), `confidence` and `expires_at`. Resolution order per ingredient (`mise.pricing.service`):
+
+1. The caller's override (`user`, confidence 1).
+2. The regional cache: an unexpired `price_estimates` row for the zip3 (`llm`).
+3. The national seed: the `'000'` row (`seed`).
+4. The LLM provider, only for ingredients with no price at all. Uncached ingredients go out in
+   batches of at most 20 per call through `mise.llm`. Answers at or below 0 or above 10000 cents are
+   dropped, confidence is capped at 0.4, and results are saved to `price_estimates` for the zip3
+   with `expires_at = now() + 30 days`. If the model call fails (budget, timeout, bad output) those
+   ingredients are simply left unpriced.
+
+`mise.pricing.packages` has the purchase rounding (SSD 5.3) as pure functions: whole packages
+`ceil((need - pantry) / package size)`, cost in cents, waste, and `plan_cost` which adds the $3
+weekly staples allowance. Staples cost 0 at purchase. Units convert only within mass, volume or one
+natural unit (each/dozen, bunch, head...); anything else raises `UnitError`.
+
+The LLM price path is tested with `tests/fixtures/llm/price_ingredients.<hash>.json`. The hash
+covers the prompt and schema, so changing `build_request` needs a re-record: run
+`LLM_MODE=live LLM_RECORD_FIXTURES=1` against a local llama-server (see "LLM client"), call
+`LLMPriceProvider.quote` with the ingredients in `tests/test_price_service.py`
+(`FIXTURE_ITEMS`) and a clock fixed at 2026-11-30, and commit the new file. The checked-in file was
+written by hand to match the current request, not recorded from a model.
+
 
 ## Job queue and worker
 

@@ -310,6 +310,197 @@
         "title": "Me",
         "type": "object"
       },
+      "PriceOverrideIn": {
+        "properties": {
+          "package_price_cents": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 1000000.0,
+            "title": "Package Price Cents",
+            "type": "integer"
+          },
+          "package_size": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 100000.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Package Size"
+          },
+          "package_unit": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Package Unit"
+          },
+          "store_label": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Store Label"
+          }
+        },
+        "required": [
+          "package_price_cents"
+        ],
+        "title": "PriceOverrideIn",
+        "type": "object"
+      },
+      "PriceOverrideOut": {
+        "properties": {
+          "ingredient_id": {
+            "format": "uuid",
+            "title": "Ingredient Id",
+            "type": "string"
+          },
+          "package_price_cents": {
+            "title": "Package Price Cents",
+            "type": "integer"
+          },
+          "package_size": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Package Size"
+          },
+          "package_unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Package Unit"
+          },
+          "store_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Store Label"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ingredient_id",
+          "package_price_cents",
+          "package_size",
+          "package_unit",
+          "store_label",
+          "updated_at"
+        ],
+        "title": "PriceOverrideOut",
+        "type": "object"
+      },
+      "PriceQuoteOut": {
+        "properties": {
+          "confidence": {
+            "title": "Confidence",
+            "type": "number"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "ingredient_id": {
+            "format": "uuid",
+            "title": "Ingredient Id",
+            "type": "string"
+          },
+          "package_price_cents": {
+            "title": "Package Price Cents",
+            "type": "integer"
+          },
+          "package_size": {
+            "title": "Package Size",
+            "type": "number"
+          },
+          "package_unit": {
+            "title": "Package Unit",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "user",
+              "llm",
+              "seed"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ingredient_id",
+          "package_price_cents",
+          "package_size",
+          "package_unit",
+          "source",
+          "confidence",
+          "expires_at"
+        ],
+        "title": "PriceQuoteOut",
+        "type": "object"
+      },
+      "PricesOut": {
+        "properties": {
+          "quotes": {
+            "items": {
+              "$ref": "#/components/schemas/PriceQuoteOut"
+            },
+            "title": "Quotes",
+            "type": "array"
+          },
+          "zip3": {
+            "title": "Zip3",
+            "type": "string"
+          }
+        },
+        "required": [
+          "zip3",
+          "quotes"
+        ],
+        "title": "PricesOut",
+        "type": "object"
+      },
       "ProfileIn": {
         "description": "PUT body. A user id in the body is ignored; the id always comes from the token.",
         "properties": {
@@ -1450,6 +1641,166 @@
           }
         ],
         "summary": "Me"
+      }
+    },
+    "/v1/prices": {
+      "get": {
+        "operationId": "getPrices",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "zip",
+            "required": true,
+            "schema": {
+              "pattern": "^\\d{5}$",
+              "title": "Zip",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "ingredient_ids",
+            "required": true,
+            "schema": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "maxItems": 60,
+              "minItems": 1,
+              "title": "Ingredient Ids",
+              "type": "array"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PricesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Prices",
+        "tags": [
+          "prices"
+        ]
+      }
+    },
+    "/v1/prices/overrides/{ingredient_id}": {
+      "delete": {
+        "operationId": "deletePriceOverride",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ingredient_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Ingredient Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Price Override",
+        "tags": [
+          "prices"
+        ]
+      },
+      "put": {
+        "operationId": "putPriceOverride",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ingredient_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Ingredient Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PriceOverrideIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PriceOverrideOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Put Price Override",
+        "tags": [
+          "prices"
+        ]
       }
     },
     "/v1/profile": {
