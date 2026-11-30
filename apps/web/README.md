@@ -2,7 +2,7 @@
 
 Next.js 15 (App Router) frontend for Mise en Place. Stack: TypeScript (strict), Tailwind CSS v4, shadcn/ui (base components), TanStack Query, Vitest + React Testing Library, ESLint (flat config, `next/core-web-vitals`).
 
-Scope: app shell, design tokens, Supabase Auth sign-in (JYR-13), and the onboarding flow (JYR-15). API calls use the generated typed client from `packages/api-client` through `lib/api-client.ts`. `lib/api.ts` still has the older `apiFetch` helper, which nothing in the app uses now.
+Scope: app shell, design tokens, Supabase Auth sign-in (JYR-13), the onboarding flow (JYR-15), and the recipe detail and editor (JYR-19). API calls use the generated typed client from `packages/api-client` through `lib/api-client.ts`. `lib/api.ts` still has the older `apiFetch` helper, which nothing in the app uses now.
 
 ## Onboarding
 
@@ -23,6 +23,18 @@ The home page (`/`) renders `OnboardingGate`, which calls `GET /v1/profile` for 
 
 Known gap: `dislikes` in the API is a list of canonical ingredient UUIDs, and the API has no ingredient lookup, so this flow cannot offer a dislikes picker yet. Existing dislikes are kept on save.
 
+## Recipe detail and editor
+
+`/recipes/[id]` (protected by `middleware.ts`) shows one recipe and edits it (docs/SSD.md section 8, docs/PRD.md US-8). Calls made by this route, all through `createApiClient()` with the Supabase access token:
+
+- `GET /v1/recipes/{recipe_id}` on load. A 404 (or a 422 for a malformed id) shows "Recipe not found." with a link back to `/library`, and does not reveal whether the recipe exists. Other failures show a retry.
+- `GET /v1/recipes/{recipe_id}?servings=N` when the servings stepper moves away from the saved value. The response is scaled and never saved. Back at the saved value, the saved quantities are shown again.
+- `PATCH /v1/recipes/{recipe_id}` on save. The body has only the fields that changed. When the ingredient lines or their order change, the whole list is sent, with the `id` of each existing line so the API keeps its catalog match. Steps are sent as a whole list when they change, with each step's `timer_seconds` kept (the editor does not edit timers). A failed save keeps the user's edits.
+- `DELETE /v1/recipes/{recipe_id}` after a confirm step. 204 goes to `/library`. 409 shows "This recipe is in a meal plan. Remove it from the plan first."
+
+The editor validates the same way the API does (`lib/recipes/recipe-form.ts`): servings 1 to 24, quantity 0 or more with at most 3 decimal places, at least one ingredient and one step, and the field lengths in `apps/api/src/mise/schemas/recipes.py`. Units are suggested from `COMMON_UNITS` (copied from that file, since the generated client does not include it), and any text is accepted.
+
+API gaps: `RecipeOut` has no "Ingredients verified" field, so the verified toggle is not in the UI. The API has no per-ingredient cost, only `est_cost_cents` for the whole recipe, so the read view shows that total. The source card shows `source_type`, `source_url`, and the creator credit built from `author_handle` and `platform`.
 ## Library
 
 `/library` (protected by `middleware.ts`) lists the signed-in user's recipes (docs/PRD.md US-9, docs/SSD.md section 8.1). It is one screen on mobile, with no horizontal page scroll.
@@ -41,7 +53,7 @@ Known gap: the library has no ingredient search. docs/PRD.md US-9 says "or ingre
 
 ## Auth setup
 
-Sign-in uses Supabase Auth: an email magic link, or Google OAuth. Protected routes (`/library`, `/plan`, `/pantry`, `/settings`) are guarded by `middleware.ts`. Public routes are `/`, `/login`, and `/auth/callback`.
+Sign-in uses Supabase Auth: an email magic link, or Google OAuth. Protected routes (`/library`, `/recipes`, `/plan`, `/pantry`, `/settings`) are guarded by `middleware.ts`. Public routes are `/`, `/login`, and `/auth/callback`.
 
 ### Environment variables
 
@@ -79,12 +91,13 @@ Never put the service role key in the web app. It belongs to the API only.
 | `pnpm build` | Production build |
 | `pnpm lint` | ESLint |
 | `pnpm typecheck` | `tsc --noEmit` |
+| `pnpm test` | Vitest: auth redirects, onboarding validation and flow, API client, home gate, recipe model and screen |
 | `pnpm test` | Vitest: auth redirects, onboarding validation and flow, API client, home gate, library view and filters |
 
 ## Layout
 
 ```
-app/                 routes: /, /login, /auth/callback, /onboarding, /library, /plan, /pantry, /settings
+app/                 routes: /, /login, /auth/callback, /onboarding, /library, /recipes/[id], /plan, /pantry, /settings
 middleware.ts        refreshes the Supabase session; redirects signed-out users from protected routes
 components/          providers, site header and nav, placeholder page
 components/auth/     login form, sign-out button
@@ -94,6 +107,8 @@ lib/supabase/        browser, server, and middleware Supabase clients; env helpe
 lib/auth/redirect.ts pure redirect and `next` helpers (unit tested)
 lib/api-client.ts    typed API client (packages/api-client) with the Supabase Bearer token
 lib/onboarding/      onboarding form model: option lists, validation, profile mapping (unit tested)
+lib/recipes/         recipe form model (validation, PATCH body, scaling display) and request helpers
+components/recipes/  recipe screen (queries and mutations), read view, editor
 lib/library/         library URL and query mapping (unit tested)
 lib/api.ts           legacy apiFetch helper (not used by the onboarding flow)
 components/ui/       shadcn/ui components: button, card, input
