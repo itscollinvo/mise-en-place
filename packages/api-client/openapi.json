@@ -1,6 +1,103 @@
 {
   "components": {
     "schemas": {
+      "CuisinePrefs": {
+        "properties": {
+          "avoid": {
+            "items": {
+              "enum": [
+                "american",
+                "mexican",
+                "italian",
+                "french",
+                "spanish",
+                "greek",
+                "mediterranean",
+                "middle_eastern",
+                "turkish",
+                "moroccan",
+                "ethiopian",
+                "west_african",
+                "indian",
+                "pakistani",
+                "thai",
+                "vietnamese",
+                "chinese",
+                "japanese",
+                "korean",
+                "filipino",
+                "indonesian",
+                "malaysian",
+                "caribbean",
+                "brazilian",
+                "peruvian",
+                "cajun_creole",
+                "german",
+                "british",
+                "eastern_european",
+                "other"
+              ],
+              "type": "string"
+            },
+            "title": "Avoid",
+            "type": "array"
+          },
+          "liked": {
+            "items": {
+              "enum": [
+                "american",
+                "mexican",
+                "italian",
+                "french",
+                "spanish",
+                "greek",
+                "mediterranean",
+                "middle_eastern",
+                "turkish",
+                "moroccan",
+                "ethiopian",
+                "west_african",
+                "indian",
+                "pakistani",
+                "thai",
+                "vietnamese",
+                "chinese",
+                "japanese",
+                "korean",
+                "filipino",
+                "indonesian",
+                "malaysian",
+                "caribbean",
+                "brazilian",
+                "peruvian",
+                "cajun_creole",
+                "german",
+                "british",
+                "eastern_european",
+                "other"
+              ],
+              "type": "string"
+            },
+            "title": "Liked",
+            "type": "array"
+          }
+        },
+        "title": "CuisinePrefs",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
       "Health": {
         "properties": {
           "status": {
@@ -25,6 +122,314 @@
           "id"
         ],
         "title": "Me",
+        "type": "object"
+      },
+      "ProfileIn": {
+        "description": "PUT body. A user id in the body is ignored; the id always comes from the token.",
+        "properties": {
+          "allergies": {
+            "items": {
+              "enum": [
+                "peanut",
+                "tree_nut",
+                "shellfish",
+                "fish",
+                "egg",
+                "milk",
+                "soy",
+                "wheat",
+                "sesame"
+              ],
+              "type": "string"
+            },
+            "title": "Allergies",
+            "type": "array"
+          },
+          "cuisine_prefs": {
+            "$ref": "#/components/schemas/CuisinePrefs"
+          },
+          "diet": {
+            "items": {
+              "enum": [
+                "vegetarian",
+                "pescatarian",
+                "halal",
+                "kosher",
+                "gluten_free",
+                "dairy_free"
+              ],
+              "type": "string"
+            },
+            "title": "Diet",
+            "type": "array"
+          },
+          "dislikes": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 200,
+            "title": "Dislikes",
+            "type": "array"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "household_size": {
+            "default": 2,
+            "maximum": 12.0,
+            "minimum": 1.0,
+            "title": "Household Size",
+            "type": "integer"
+          },
+          "max_cook_minutes": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 1440.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Cook Minutes"
+          },
+          "units": {
+            "default": "imperial",
+            "enum": [
+              "imperial",
+              "metric"
+            ],
+            "title": "Units",
+            "type": "string"
+          },
+          "weekly_budget_cents": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 10000000.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weekly Budget Cents"
+          },
+          "zip": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{5}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Zip"
+          }
+        },
+        "title": "ProfileIn",
+        "type": "object"
+      },
+      "ProfileOut": {
+        "properties": {
+          "allergies": {
+            "items": {
+              "enum": [
+                "peanut",
+                "tree_nut",
+                "shellfish",
+                "fish",
+                "egg",
+                "milk",
+                "soy",
+                "wheat",
+                "sesame"
+              ],
+              "type": "string"
+            },
+            "title": "Allergies",
+            "type": "array"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "cuisine_prefs": {
+            "$ref": "#/components/schemas/CuisinePrefs"
+          },
+          "diet": {
+            "items": {
+              "enum": [
+                "vegetarian",
+                "pescatarian",
+                "halal",
+                "kosher",
+                "gluten_free",
+                "dairy_free"
+              ],
+              "type": "string"
+            },
+            "title": "Diet",
+            "type": "array"
+          },
+          "dislikes": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 200,
+            "title": "Dislikes",
+            "type": "array"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "household_size": {
+            "default": 2,
+            "maximum": 12.0,
+            "minimum": 1.0,
+            "title": "Household Size",
+            "type": "integer"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "max_cook_minutes": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 1440.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Cook Minutes"
+          },
+          "onboarded_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Onboarded At"
+          },
+          "units": {
+            "default": "imperial",
+            "enum": [
+              "imperial",
+              "metric"
+            ],
+            "title": "Units",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "weekly_budget_cents": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 10000000.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weekly Budget Cents"
+          },
+          "zip": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{5}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Zip"
+          }
+        },
+        "required": [
+          "id",
+          "onboarded_at",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "ProfileOut",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
         "type": "object"
       }
     },
@@ -80,6 +485,76 @@
           }
         ],
         "summary": "Me"
+      }
+    },
+    "/v1/profile": {
+      "get": {
+        "operationId": "getProfile",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Profile",
+        "tags": [
+          "profile"
+        ]
+      },
+      "put": {
+        "operationId": "putProfile",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfileIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Put Profile",
+        "tags": [
+          "profile"
+        ]
       }
     }
   }
