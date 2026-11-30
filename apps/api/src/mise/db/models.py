@@ -1,0 +1,36 @@
+"""ORM models mirroring supabase/migrations/0001_init.sql (SSD section 3)."""
+
+import uuid
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import CHAR, Computed, DateTime, Integer, SmallInteger, Text, func, text
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Profile(Base):
+    __tablename__ = "profiles"
+
+    # 1:1 with auth.users, so the primary key is the user id.
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    display_name: Mapped[str | None] = mapped_column(Text)
+    household_size: Mapped[int] = mapped_column(SmallInteger, server_default=text("2"))
+    zip: Mapped[str | None] = mapped_column(CHAR(5))
+    zip3: Mapped[str | None] = mapped_column(CHAR(3), Computed("left(zip, 3)", persisted=True))
+    diet: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default=text("'{}'"))
+    allergies: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default=text("'{}'"))
+    dislikes: Mapped[list[uuid.UUID]] = mapped_column(
+        ARRAY(UUID(as_uuid=True)), server_default=text("'{}'")
+    )
+    cuisine_prefs: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
+    weekly_budget_cents: Mapped[int | None] = mapped_column(Integer)
+    max_cook_minutes: Mapped[int | None] = mapped_column(SmallInteger)
+    units: Mapped[str] = mapped_column(Text, server_default=text("'imperial'"))
+    onboarded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

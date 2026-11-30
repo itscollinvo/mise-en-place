@@ -38,10 +38,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Profile */
+        get: operations["getProfile"];
+        /** Put Profile */
+        put: operations["putProfile"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** CuisinePrefs */
+        CuisinePrefs: {
+            /** Avoid */
+            avoid?: ("american" | "mexican" | "italian" | "french" | "spanish" | "greek" | "mediterranean" | "middle_eastern" | "turkish" | "moroccan" | "ethiopian" | "west_african" | "indian" | "pakistani" | "thai" | "vietnamese" | "chinese" | "japanese" | "korean" | "filipino" | "indonesian" | "malaysian" | "caribbean" | "brazilian" | "peruvian" | "cajun_creole" | "german" | "british" | "eastern_european" | "other")[];
+            /** Liked */
+            liked?: ("american" | "mexican" | "italian" | "french" | "spanish" | "greek" | "mediterranean" | "middle_eastern" | "turkish" | "moroccan" | "ethiopian" | "west_african" | "indian" | "pakistani" | "thai" | "vietnamese" | "chinese" | "japanese" | "korean" | "filipino" | "indonesian" | "malaysian" | "caribbean" | "brazilian" | "peruvian" | "cajun_creole" | "german" | "british" | "eastern_european" | "other")[];
+        };
+        /** HTTPValidationError */
+        HTTPValidationError: {
+            /** Detail */
+            detail?: components["schemas"]["ValidationError"][];
+        };
         /** Health */
         Health: {
             /** Status */
@@ -51,6 +81,97 @@ export interface components {
         Me: {
             /** Id */
             id: string;
+        };
+        /**
+         * ProfileIn
+         * @description PUT body. A user id in the body is ignored; the id always comes from the token.
+         */
+        ProfileIn: {
+            /** Allergies */
+            allergies?: ("peanut" | "tree_nut" | "shellfish" | "fish" | "egg" | "milk" | "soy" | "wheat" | "sesame")[];
+            cuisine_prefs?: components["schemas"]["CuisinePrefs"];
+            /** Diet */
+            diet?: ("vegetarian" | "pescatarian" | "halal" | "kosher" | "gluten_free" | "dairy_free")[];
+            /** Dislikes */
+            dislikes?: string[];
+            /** Display Name */
+            display_name?: string | null;
+            /**
+             * Household Size
+             * @default 2
+             */
+            household_size: number;
+            /** Max Cook Minutes */
+            max_cook_minutes?: number | null;
+            /**
+             * Units
+             * @default imperial
+             * @enum {string}
+             */
+            units: "imperial" | "metric";
+            /** Weekly Budget Cents */
+            weekly_budget_cents?: number | null;
+            /** Zip */
+            zip?: string | null;
+        };
+        /** ProfileOut */
+        ProfileOut: {
+            /** Allergies */
+            allergies?: ("peanut" | "tree_nut" | "shellfish" | "fish" | "egg" | "milk" | "soy" | "wheat" | "sesame")[];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            cuisine_prefs?: components["schemas"]["CuisinePrefs"];
+            /** Diet */
+            diet?: ("vegetarian" | "pescatarian" | "halal" | "kosher" | "gluten_free" | "dairy_free")[];
+            /** Dislikes */
+            dislikes?: string[];
+            /** Display Name */
+            display_name?: string | null;
+            /**
+             * Household Size
+             * @default 2
+             */
+            household_size: number;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Max Cook Minutes */
+            max_cook_minutes?: number | null;
+            /** Onboarded At */
+            onboarded_at: string | null;
+            /**
+             * Units
+             * @default imperial
+             * @enum {string}
+             */
+            units: "imperial" | "metric";
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Weekly Budget Cents */
+            weekly_budget_cents?: number | null;
+            /** Zip */
+            zip?: string | null;
+        };
+        /** ValidationError */
+        ValidationError: {
+            /** Context */
+            ctx?: Record<string, never>;
+            /** Input */
+            input?: unknown;
+            /** Location */
+            loc: (string | number)[];
+            /** Message */
+            msg: string;
+            /** Error Type */
+            type: string;
         };
     };
     responses: never;
@@ -97,6 +218,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Me"];
+                };
+            };
+        };
+    };
+    getProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileOut"];
+                };
+            };
+        };
+    };
+    putProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfileIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
