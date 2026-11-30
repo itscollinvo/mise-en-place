@@ -25,5 +25,5 @@ export async function middleware(request: NextRequest) {
 
 // Keep this narrow: public routes (/, /login, /auth/callback) must not run the middleware.
 export const config = {
-  matcher: ["/library/:path*", "/plan/:path*", "/pantry/:path*", "/settings/:path*"],
+  matcher: ["/library/:path*", "/plan/:path*", "/pantry/:path*", "/settings/:path*", "/onboarding/:path*"],
 };
