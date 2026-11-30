@@ -42,6 +42,7 @@ jobs:
               - '.github/workflows/ci.yml'
             supabase:
               - 'supabase/**'
+              - 'apps/api/**'
               - '.github/workflows/ci.yml'
             codegen:
               - 'apps/api/**'
