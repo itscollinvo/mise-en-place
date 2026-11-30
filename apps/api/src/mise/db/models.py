@@ -60,16 +60,97 @@ class UsageCounter(Base):
     llm_output_tokens: Mapped[int] = mapped_column(Integer, server_default=text("0"))
 
 
+# --- Ingredients and recipes (SSD section 3). The enum types already exist in the database,
+# so create_type=False; tables are created only by supabase/migrations, never from these models.
+
+_ingredient_category = ENUM(
+    "produce", "meat_seafood", "dairy_eggs", "bakery", "pantry_dry", "canned_jarred",
+    "spices", "frozen", "condiments", "beverages", "other",
+    name="ingredient_category", create_type=False,
+)  # fmt: skip
+_unit_kind = ENUM("mass", "volume", "count", name="unit_kind", create_type=False)
+_source_type = ENUM("video", "url", "manual", "ai", name="source_type", create_type=False)
+_platform = ENUM(
+    "tiktok", "instagram", "facebook", "youtube", "web", "other",
+    name="platform", create_type=False,
+)  # fmt: skip
+
+
 class Ingredient(Base):
-    """Canonical catalog row. Only the columns the pricing code reads are mapped."""
+    """Canonical catalog. Global and read-only: the API never writes this table."""
 
     __tablename__ = "ingredients"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
     name: Mapped[str] = mapped_column(Text)
+    aliases: Mapped[list[str]] = mapped_column(ARRAY(Text))
+    category: Mapped[str] = mapped_column(_ingredient_category)
+    default_unit: Mapped[str | None] = mapped_column(Text)
+    unit_kind: Mapped[str | None] = mapped_column(_unit_kind)
+    grams_per_unit: Mapped[Decimal | None] = mapped_column(Numeric)
     package_size: Mapped[Decimal | None] = mapped_column(Numeric)
     package_unit: Mapped[str | None] = mapped_column(Text)
-    is_staple: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    allergens: Mapped[list[str]] = mapped_column(ARRAY(Text))
+    shelf_life_days: Mapped[int | None] = mapped_column(SmallInteger)
+    is_staple: Mapped[bool] = mapped_column(Boolean)
+
+
+class Recipe(Base):
+    __tablename__ = "recipes"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    title: Mapped[str] = mapped_column(Text)
+    source_type: Mapped[str] = mapped_column(_source_type, server_default=text("'manual'"))
+    source_url: Mapped[str | None] = mapped_column(Text)
+    source_url_hash: Mapped[str | None] = mapped_column(CHAR(64))
+    platform: Mapped[str | None] = mapped_column(_platform)
+    author_handle: Mapped[str | None] = mapped_column(Text)
+    servings: Mapped[int | None] = mapped_column(SmallInteger)
+    cuisine: Mapped[str | None] = mapped_column(Text)
+    flavor_tags: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default=text("'{}'"))
+    texture_tags: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default=text("'{}'"))
+    cook_minutes: Mapped[int | None] = mapped_column(SmallInteger)
+    yields_leftovers: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    leftover_servings: Mapped[int | None] = mapped_column(SmallInteger)
+    leftover_base_tag: Mapped[str | None] = mapped_column(Text)
+    consumes_leftover_tag: Mapped[str | None] = mapped_column(Text)
+    image_path: Mapped[str | None] = mapped_column(Text)
+    extraction_confidence: Mapped[float | None] = mapped_column(Float)
+    notes: Mapped[str | None] = mapped_column(Text)
+    est_cost_cents: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class RecipeIngredient(Base):
+    __tablename__ = "recipe_ingredients"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    recipe_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    ingredient_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    raw_text: Mapped[str | None] = mapped_column(Text)
+    qty: Mapped[Decimal | None] = mapped_column(Numeric(10, 3))
+    unit: Mapped[str | None] = mapped_column(Text)
+    prep_note: Mapped[str | None] = mapped_column(Text)
+    optional: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    position: Mapped[int | None] = mapped_column(SmallInteger)
+
+
+class RecipeStep(Base):
+    __tablename__ = "recipe_steps"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    recipe_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    position: Mapped[int | None] = mapped_column(SmallInteger)
+    text: Mapped[str] = mapped_column(Text)
+    timer_seconds: Mapped[int | None] = mapped_column(Integer)
 
 
 _price_source = ENUM("llm", "user", "kroger", name="price_source", create_type=False)

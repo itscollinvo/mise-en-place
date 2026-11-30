@@ -91,6 +91,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/recipes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Recipes */
+        get: operations["listRecipes"];
+        put?: never;
+        /** Create Recipe */
+        post: operations["createRecipe"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/recipes/{recipe_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Recipe */
+        get: operations["getRecipe"];
+        put?: never;
+        post?: never;
+        /** Delete Recipe */
+        delete: operations["deleteRecipe"];
+        options?: never;
+        head?: never;
+        /** Update Recipe */
+        patch: operations["updateRecipe"];
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -111,6 +148,53 @@ export interface components {
         Health: {
             /** Status */
             status: string;
+        };
+        /** IngredientIn */
+        IngredientIn: {
+            /** Id */
+            id?: string | null;
+            /**
+             * Optional
+             * @default false
+             */
+            optional: boolean;
+            /** Prep Note */
+            prep_note?: string | null;
+            /** Qty */
+            qty?: number | string | null;
+            /** Raw Text */
+            raw_text: string;
+            /** Unit */
+            unit?: string | null;
+        };
+        /** IngredientOut */
+        IngredientOut: {
+            /** Canonical Name */
+            canonical_name: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Ingredient Id */
+            ingredient_id: string | null;
+            /**
+             * Match Status
+             * @enum {string}
+             */
+            match_status: "matched" | "unmatched";
+            /** Optional */
+            optional: boolean;
+            /** Position */
+            position: number | null;
+            /** Prep Note */
+            prep_note: string | null;
+            /** Qty */
+            qty: number | null;
+            /** Raw Text */
+            raw_text: string | null;
+            /** Unit */
+            unit: string | null;
         };
         /** Me */
         Me: {
@@ -256,6 +340,197 @@ export interface components {
             weekly_budget_cents?: number | null;
             /** Zip */
             zip?: string | null;
+        };
+        /**
+         * RecipeCreate
+         * @description POST body. Manual recipes only: source_type is always 'manual' and the owner is the token.
+         */
+        RecipeCreate: {
+            /** Consumes Leftover Tag */
+            consumes_leftover_tag?: string | null;
+            /** Cook Minutes */
+            cook_minutes?: number | null;
+            /** Cuisine */
+            cuisine?: string | null;
+            /** Flavor Tags */
+            flavor_tags?: string[];
+            /** Ingredients */
+            ingredients: components["schemas"]["IngredientIn"][];
+            /** Leftover Base Tag */
+            leftover_base_tag?: string | null;
+            /** Leftover Servings */
+            leftover_servings?: number | null;
+            /** Notes */
+            notes?: string | null;
+            /** Servings */
+            servings?: number | null;
+            /** Steps */
+            steps: components["schemas"]["StepIn"][];
+            /** Texture Tags */
+            texture_tags?: string[];
+            /** Title */
+            title: string;
+            /**
+             * Yields Leftovers
+             * @default false
+             */
+            yields_leftovers: boolean;
+        };
+        /** RecipeList */
+        RecipeList: {
+            /** Items */
+            items: components["schemas"]["RecipeSummary"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** RecipeOut */
+        RecipeOut: {
+            /** Author Handle */
+            author_handle: string | null;
+            /** Consumes Leftover Tag */
+            consumes_leftover_tag: string | null;
+            /** Cook Minutes */
+            cook_minutes: number | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Cuisine */
+            cuisine: string | null;
+            /** Est Cost Cents */
+            est_cost_cents: number | null;
+            /** Extraction Confidence */
+            extraction_confidence: number | null;
+            /** Flavor Tags */
+            flavor_tags: string[];
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Image Path */
+            image_path: string | null;
+            /** Ingredients */
+            ingredients: components["schemas"]["IngredientOut"][];
+            /** Leftover Base Tag */
+            leftover_base_tag: string | null;
+            /** Leftover Servings */
+            leftover_servings: number | null;
+            /** Notes */
+            notes: string | null;
+            /** Platform */
+            platform: ("tiktok" | "instagram" | "facebook" | "youtube" | "web" | "other") | null;
+            /** Scaled From Servings */
+            scaled_from_servings?: number | null;
+            /** Servings */
+            servings: number | null;
+            /**
+             * Source Type
+             * @enum {string}
+             */
+            source_type: "video" | "url" | "manual" | "ai";
+            /** Source Url */
+            source_url: string | null;
+            /** Steps */
+            steps: components["schemas"]["StepOut"][];
+            /** Texture Tags */
+            texture_tags: string[];
+            /** Title */
+            title: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Yields Leftovers */
+            yields_leftovers: boolean;
+        };
+        /**
+         * RecipePatch
+         * @description PATCH body. Only the fields sent are changed. A list sent replaces the whole list.
+         */
+        RecipePatch: {
+            /** Consumes Leftover Tag */
+            consumes_leftover_tag?: string | null;
+            /** Cook Minutes */
+            cook_minutes?: number | null;
+            /** Cuisine */
+            cuisine?: string | null;
+            /** Flavor Tags */
+            flavor_tags?: string[] | null;
+            /** Ingredients */
+            ingredients?: components["schemas"]["IngredientIn"][] | null;
+            /** Leftover Base Tag */
+            leftover_base_tag?: string | null;
+            /** Leftover Servings */
+            leftover_servings?: number | null;
+            /** Notes */
+            notes?: string | null;
+            /** Servings */
+            servings?: number | null;
+            /** Steps */
+            steps?: components["schemas"]["StepIn"][] | null;
+            /** Texture Tags */
+            texture_tags?: string[] | null;
+            /** Title */
+            title?: string | null;
+            /** Yields Leftovers */
+            yields_leftovers?: boolean | null;
+        };
+        /** RecipeSummary */
+        RecipeSummary: {
+            /** Cook Minutes */
+            cook_minutes: number | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Cuisine */
+            cuisine: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Image Path */
+            image_path: string | null;
+            /** Servings */
+            servings: number | null;
+            /**
+             * Source Type
+             * @enum {string}
+             */
+            source_type: "video" | "url" | "manual" | "ai";
+            /** Title */
+            title: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** StepIn */
+        StepIn: {
+            /** Text */
+            text: string;
+            /** Timer Seconds */
+            timer_seconds?: number | null;
+        };
+        /** StepOut */
+        StepOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Position */
+            position: number | null;
+            /** Text */
+            text: string;
+            /** Timer Seconds */
+            timer_seconds: number | null;
         };
         /** ValidationError */
         ValidationError: {
@@ -455,6 +730,172 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProfileOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listRecipes: {
+        parameters: {
+            query?: {
+                cuisine?: string | null;
+                q?: string | null;
+                source_type?: ("video" | "url" | "manual" | "ai") | null;
+                cursor?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecipeList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    createRecipe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecipeCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecipeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getRecipe: {
+        parameters: {
+            query?: {
+                /** @description Return quantities scaled to this many servings (not saved). */
+                servings?: number | null;
+            };
+            header?: never;
+            path: {
+                recipe_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecipeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    deleteRecipe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                recipe_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    updateRecipe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                recipe_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecipePatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecipeOut"];
                 };
             };
             /** @description Validation Error */
