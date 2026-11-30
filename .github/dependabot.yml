@@ -1,11 +1,9 @@
 version: 2
 updates:
+  # One npm entry at the root covers every pnpm workspace package (apps/web,
+  # packages/*) and keeps the root pnpm-lock.yaml in sync with package.json.
   - package-ecosystem: npm
     directory: /
-    schedule:
-      interval: weekly
-  - package-ecosystem: npm
-    directory: /apps/web
     schedule:
       interval: weekly
   - package-ecosystem: uv
