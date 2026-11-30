@@ -85,6 +85,44 @@
         "title": "CuisinePrefs",
         "type": "object"
       },
+      "ExcludedCounts": {
+        "properties": {
+          "allergen": {
+            "title": "Allergen",
+            "type": "integer"
+          },
+          "diet": {
+            "title": "Diet",
+            "type": "integer"
+          },
+          "disliked": {
+            "title": "Disliked",
+            "type": "integer"
+          },
+          "not_owned": {
+            "title": "Not Owned",
+            "type": "integer"
+          },
+          "too_long": {
+            "title": "Too Long",
+            "type": "integer"
+          },
+          "unmatched_with_allergies": {
+            "title": "Unmatched With Allergies",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "allergen",
+          "unmatched_with_allergies",
+          "diet",
+          "disliked",
+          "too_long",
+          "not_owned"
+        ],
+        "title": "ExcludedCounts",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -308,6 +346,32 @@
           "id"
         ],
         "title": "Me",
+        "type": "object"
+      },
+      "PoolOut": {
+        "properties": {
+          "eligible_count": {
+            "title": "Eligible Count",
+            "type": "integer"
+          },
+          "eligible_recipe_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Eligible Recipe Ids",
+            "type": "array"
+          },
+          "excluded": {
+            "$ref": "#/components/schemas/ExcludedCounts"
+          }
+        },
+        "required": [
+          "eligible_count",
+          "eligible_recipe_ids",
+          "excluded"
+        ],
+        "title": "PoolOut",
         "type": "object"
       },
       "PriceOverrideIn": {
@@ -1641,6 +1705,32 @@
           }
         ],
         "summary": "Me"
+      }
+    },
+    "/v1/planner/pool": {
+      "get": {
+        "operationId": "getPlannerPool",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PoolOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Pool",
+        "tags": [
+          "planner"
+        ]
       }
     },
     "/v1/prices": {
