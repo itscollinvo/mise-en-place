@@ -43,6 +43,44 @@ def test_fetches_html_with_a_generic_user_agent() -> None:
     assert "cookie" not in seen[0].headers
 
 
+def test_connects_to_verified_addresses_and_preserves_site_identity() -> None:
+    resolved: list[str] = []
+    requests: list[httpx.Request] = []
+
+    async def resolve(host: str) -> list[str]:
+        resolved.append(host)
+        return {
+            "recipes.example": ["93.184.216.34", "2606:4700::1111"],
+            "publisher.example": ["8.8.8.8"],
+        }[host]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if request.url.host == "93.184.216.34":
+            raise httpx.ConnectError("address unreachable", request=request)
+        if request.url.host == "2606:4700::1111":
+            return httpx.Response(
+                302,
+                headers={
+                    "location": "https://publisher.example/recipe",
+                    "set-cookie": "session=1; Domain=publisher.example",
+                },
+            )
+        return httpx.Response(200, headers=HTML, text="done")
+
+    assert fetch(transport(handler), resolver=resolve) == "done"
+    assert resolved == ["recipes.example", "publisher.example"]
+    assert [request.url.host for request in requests] == [
+        "93.184.216.34",
+        "2606:4700::1111",
+        "8.8.8.8",
+    ]
+    expected = ["recipes.example", "recipes.example", "publisher.example"]
+    assert [request.headers["host"] for request in requests] == expected
+    assert [request.extensions["sni_hostname"] for request in requests] == expected
+    assert all("cookie" not in request.headers for request in requests)
+
+
 def test_follows_up_to_three_redirects() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         n = int(request.url.path.removeprefix("/r") or 0)
@@ -68,19 +106,19 @@ def test_a_fourth_redirect_fails() -> None:
     ["http://evil.example/x", "http://169.254.169.254/latest", "http://localhost/admin"],
 )
 def test_redirect_to_a_private_address_is_refused(target: str) -> None:
-    calls: list[str] = []
+    calls: list[httpx.Request] = []
 
     async def resolver(host: str) -> list[str]:
         return ["10.0.0.7"] if host == "evil.example" else ["93.184.216.34"]
 
     def handler(request: httpx.Request) -> httpx.Response:
-        calls.append(str(request.url))
+        calls.append(request)
         return httpx.Response(302, headers={"location": target})
 
     with pytest.raises(SourceError) as exc:
         fetch(transport(handler), resolver=resolver)
     assert exc.value.code == "UNSUPPORTED_URL"
-    assert calls == [URL]  # the private target was never requested
+    assert [call.headers["host"] for call in calls] == ["recipes.example"]
 
 
 def test_redirect_to_another_scheme_or_port_is_refused() -> None:

@@ -245,8 +245,8 @@ inside the same `extract_recipe` job handler.
    private target is never requested (`UNSUPPORTED_URL`). The body is read as a stream and cut off
    at 5 MB (`FETCH_FAILED`, "too large"). Only `text/html` is accepted. `429`, `408`, `5xx`,
    timeouts and network errors are transient (retried); other `4xx` fail at once with
-   `FETCH_FAILED`. Name resolution is checked just before the request, so a DNS answer that
-   changes in between is not caught (the same limit as the video path).
+   `FETCH_FAILED`. The web fetcher connects directly to a checked IP address for each hop and
+   uses the original hostname for the HTTP Host header and TLS certificate verification.
 2. **JSON-LD first.** Every `<script type="application/ld+json">` is parsed (a bare object, a
    list, `@graph` and `mainEntity` are searched; invalid blocks are skipped). The first object
    whose `@type` is or contains `Recipe` is used. Mapped: `name` (title), `recipeIngredient`

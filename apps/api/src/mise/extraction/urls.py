@@ -185,8 +185,8 @@ def is_public_address(addr: str) -> bool:
     return ip.is_global and not ip.is_multicast
 
 
-async def ensure_public_host(host: str, resolver: Resolver = system_resolver) -> None:
-    """Reject hosts that are, or resolve to, anything but public addresses (checks every one)."""
+async def ensure_public_host(host: str, resolver: Resolver = system_resolver) -> list[str]:
+    """Return the resolved addresses after checking that every address is public."""
     host = host.lower().rstrip(".")
     if host == "localhost" or host.endswith(_BLOCKED_SUFFIXES):
         raise InvalidUrl("blocked_host", "That link points to a private address.")
@@ -200,3 +200,4 @@ async def ensure_public_host(host: str, resolver: Resolver = system_resolver) ->
             raise InvalidUrl("unresolvable_host", "That link's host could not be found.") from None
     if not addresses or not all(is_public_address(a) for a in addresses):
         raise InvalidUrl("blocked_host", "That link points to a private address.")
+    return addresses
