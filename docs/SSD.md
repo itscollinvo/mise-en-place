@@ -811,7 +811,7 @@ No per-token prices apply. The limits below are enforced in code: tokens per use
 
 ### 10.4 CI (GitHub Actions, `ci.yml`)
 
-Runs on every PR and on every push to `master`, on GitHub's free Linux runners. The repo is private, so the free plan includes 2,000 Actions minutes a month. A typical PR uses about 10.
+Runs on every PR and on every push to `master`, on GitHub's free Linux runners. The repo is public, so Actions minutes are unlimited on the free plan. A typical PR takes about 10 minutes of runner time.
 
 | Job | Runs when | Steps | Target time |
 |---|---|---|---|
@@ -824,8 +824,8 @@ Runs on every PR and on every push to `master`, on GitHub's free Linux runners. 
 | `secrets` | every run | gitleaks | 30 s |
 
 - **Dependabot** (free on private repos) opens version and security updates for npm, uv, and GitHub Actions.
-- **CodeQL** is free only for public repos, so it is skipped while the repo is private.
-- **Required checks** on `master` need GitHub Pro for a private repo (R12). Until then, the table above is the merge checklist, or the repo can be made public.
+- **CodeQL** is free for public repos. It runs as its own workflow, `codeql.yml`, added in MEP-2.
+- **Branch protection:** `master` requires the CI jobs above to pass before a merge. Free for public repos.
 - **Linear links:** the branch is named by Linear (`collinvo26/jyr-<n>-…`) and the PR title starts with the Linear ID, so Linear links the PR automatically.
 
 ### 10.5 Environments & secrets
@@ -892,4 +892,4 @@ Configurable meals (breakfast/lunch), multi-week planning, expiring-pantry prior
 | R9 | Unit conversion errors skew costs | Medium / Medium | `pint` with a curated registry, property tests, `grams_per_unit` curation for top-100 ingredients, user-editable quantities |
 | R10 | Backend/frontend agent drift | Medium / Medium | Generated client committed in the same PR as API changes, plus a CI codegen check |
 | R11 | Supabase Free project pauses after 7 days of inactivity | Medium / Low | Weekly keep-alive run in `deploy.yml` (§10.6) |
-| R12 | GitHub Free can't enforce branch protection on a private repo | High / Low | Enforce the CI checks by convention until the repo is public or the plan changes (§10.4) |
+| R12 | Private repo would block branch protection and CodeQL on the free plan | Resolved | The repo was made public, so both are free (§10.4) |

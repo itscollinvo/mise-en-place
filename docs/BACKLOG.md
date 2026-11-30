@@ -15,7 +15,7 @@ This backlog is ready to import into Linear: one Linear issue per row, and **one
 | ID | Title | Owner | Depends | Acceptance criteria | Spec |
 |---|---|---|---|---|---|
 | MEP-1 | Monorepo scaffold (pnpm + uv), root scripts, docker-compose | BE | — | `pnpm dev` starts web, api, and worker. `pnpm lint/typecheck/test` run across workspaces. | SSD §2 |
-| MEP-2 | CI pipeline: GitHub Actions, path-filtered lint, typecheck, unit tests, codegen check, DB tests, gitleaks, Dependabot | BE | 1 | Runs on every PR in under 10 min. Failing checks block merge once branch protection is available (SSD §10.4, R12). | SSD §10.4 |
+| MEP-2 | CI pipeline: GitHub Actions, path-filtered lint, typecheck, unit tests, codegen check, DB tests, gitleaks, Dependabot | BE | 1 | Runs on every PR in under 10 min. Failing checks block merge through branch protection on `master` (SSD §10.4). | SSD §10.4 |
 | MEP-3 | Supabase project, `0001_init.sql` schema, `0002_rls.sql` policies | BE | 1 | All SSD §3 tables exist. RLS tests prove user A can't read user B's rows. | SSD §3 |
 | MEP-4 | Canonical ingredients seed (~400, with allergens, category, package sizes) | BE | 3 | `seed.sql` loads, and pg_trgm fuzzy match returns sensible top-3 results | SSD §3, §4 |
 | MEP-5 | FastAPI skeleton: config, Supabase JWT auth dependency, `/v1/health`, OpenAPI export plus `pnpm gen:api` and the codegen-check workflow | BE | 1, 3 | A stale client fails CI. An authenticated test endpoint is covered by a test. | SSD §2.1, §7 |
