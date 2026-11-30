@@ -1,10 +1,10 @@
 """ORM models mirroring supabase/migrations/0001_init.sql (SSD section 3)."""
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
-from sqlalchemy import CHAR, Computed, DateTime, Integer, SmallInteger, Text, func, text
+from sqlalchemy import CHAR, Computed, Date, DateTime, Integer, SmallInteger, Text, func, text
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -34,3 +34,13 @@ class Profile(Base):
     onboarded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class UsageCounter(Base):
+    __tablename__ = "usage_counters"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    imports: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    llm_input_tokens: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    llm_output_tokens: Mapped[int] = mapped_column(Integer, server_default=text("0"))
