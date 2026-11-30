@@ -5,6 +5,9 @@ description = "Mise en Place API and worker"
 requires-python = ">=3.12,<3.13"
 dependencies = [
   "fastapi>=0.115",
+  "pydantic-settings>=2.4",
+  "pyjwt[crypto]>=2.9",
+  "structlog>=24",
   "uvicorn[standard]>=0.30",
 ]
 

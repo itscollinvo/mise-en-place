@@ -46,6 +46,8 @@ jobs:
             codegen:
               - 'apps/api/**'
               - 'packages/api-client/**'
+              - 'scripts/gen-api.mjs'
+              - '.github/workflows/ci.yml'
 
   web:
     name: web
@@ -92,7 +94,33 @@ jobs:
       - run: uv run mypy src
       - run: uv run pytest
 
-  # codegen: added with JYR-9 (`pnpm gen:api` fails until the OpenAPI generator lands).
+  codegen:
+    name: codegen
+    needs: changes
+    if: needs.changes.outputs.codegen == 'true' || github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6 # version is read from packageManager in package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: pnpm
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: apps/api/uv.lock
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pnpm install --frozen-lockfile
+      - run: uv sync --frozen
+        working-directory: apps/api
+      - run: pnpm gen:api
+      - name: Generated client is up to date
+        run: git diff --exit-code packages/api-client
+
   # e2e: added with JYR-41 (Playwright against next build + API in fixture mode).
 
   db:
