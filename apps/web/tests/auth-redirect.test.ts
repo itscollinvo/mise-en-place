@@ -2,6 +2,15 @@ import { describe, expect, it } from "vitest";
 
 import { buildAuthCallbackUrl, getAuthRedirect, isProtectedPath, safeNext } from "@/lib/auth/redirect";
 
+describe("onboarding route", () => {
+  it("is protected, so signed-out visitors are sent to /login with next", () => {
+    expect(isProtectedPath("/onboarding")).toBe(true);
+    expect(getAuthRedirect({ pathname: "/onboarding", search: "", authenticated: false })).toBe(
+      "/login?next=%2Fonboarding",
+    );
+  });
+});
+
 describe("getAuthRedirect", () => {
   it("redirects signed-out users from protected routes to /login with next", () => {
     expect(getAuthRedirect({ pathname: "/plan", search: "", authenticated: false })).toBe(

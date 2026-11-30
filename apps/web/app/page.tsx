@@ -1,3 +1,4 @@
+import { OnboardingGate } from "@/components/onboarding/onboarding-gate";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -5,6 +6,7 @@ import { Input } from "@/components/ui/input";
 export default function HomePage() {
   return (
     <section className="flex flex-col gap-8 md:gap-10">
+      <OnboardingGate />
       <div className="flex flex-col gap-3">
         <h1 className="font-serif text-4xl leading-[1.05] font-semibold tracking-tight text-balance md:text-6xl">
           Turn a cooking video into this week&rsquo;s dinners.

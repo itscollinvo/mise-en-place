@@ -2,7 +2,26 @@
 
 Next.js 15 (App Router) frontend for Mise en Place. Stack: TypeScript (strict), Tailwind CSS v4, shadcn/ui (base components), TanStack Query, Vitest + React Testing Library, ESLint (flat config, `next/core-web-vitals`).
 
-Scope: app shell, design tokens, and Supabase Auth sign-in (JYR-13). The generated API client is not in yet (JYR-9); until then `lib/api.ts` provides a temporary `apiFetch` helper.
+Scope: app shell, design tokens, Supabase Auth sign-in (JYR-13), and the onboarding flow (JYR-15). API calls use the generated typed client from `packages/api-client` through `lib/api-client.ts`. `lib/api.ts` still has the older `apiFetch` helper, which nothing in the app uses now.
+
+## Onboarding
+
+`/onboarding` (protected by `middleware.ts`) sets up the profile that the planner needs (docs/PRD.md US-2, US-3). It has five steps, one per screen on mobile:
+
+1. Household size (1 to 12) and weekly dinner budget in USD (default $100, minimum $0.01, maximum $100,000)
+2. ZIP code (exactly five digits)
+3. Diet and allergies (the schema's diet and allergen lists; the schema has no free-text allergies)
+4. Favorite cuisines and cuisines to avoid (the schema's controlled cuisine list)
+5. Allergy disclaimer, which must be acknowledged before saving
+
+Calls made by this flow, all through `createApiClient()` with the Supabase access token as a Bearer header:
+
+- `GET /v1/profile` on load. A 404 means a new user, so the form starts blank. Any other failure shows an error with a retry, and the form stays hidden so a save cannot overwrite a saved profile.
+- `PUT /v1/profile` on save. The body keeps the fields this flow does not edit (ingredient dislikes, display name, max cook time, units) from the saved profile. On success the app clears its form state and routes to `/`.
+
+The home page (`/`) renders `OnboardingGate`, which calls `GET /v1/profile` for a signed-in user and sends them to `/onboarding` on a 404. Nothing about diet or allergies is written to localStorage, sessionStorage, or logs. The form lives in React state only.
+
+Known gap: `dislikes` in the API is a list of canonical ingredient UUIDs, and the API has no ingredient lookup, so this flow cannot offer a dislikes picker yet. Existing dislikes are kept on save.
 
 ## Auth setup
 
@@ -44,18 +63,21 @@ Never put the service role key in the web app. It belongs to the API only.
 | `pnpm build` | Production build |
 | `pnpm lint` | ESLint |
 | `pnpm typecheck` | `tsc --noEmit` |
-| `pnpm test` | Vitest (one smoke test for the home page) |
+| `pnpm test` | Vitest: auth redirects, onboarding validation and flow, API client, home gate |
 
 ## Layout
 
 ```
-app/                 routes: /, /login, /auth/callback, /library, /plan, /pantry, /settings
+app/                 routes: /, /login, /auth/callback, /onboarding, /library, /plan, /pantry, /settings
 middleware.ts        refreshes the Supabase session; redirects signed-out users from protected routes
 components/          providers, site header and nav, placeholder page
 components/auth/     login form, sign-out button
+components/onboarding/ onboarding flow, step fields, home-page profile gate
 lib/supabase/        browser, server, and middleware Supabase clients; env helper
 lib/auth/redirect.ts pure redirect and `next` helpers (unit tested)
-lib/api.ts           temporary apiFetch with the Bearer token (replaced by JYR-9)
+lib/api-client.ts    typed API client (packages/api-client) with the Supabase Bearer token
+lib/onboarding/      onboarding form model: option lists, validation, profile mapping (unit tested)
+lib/api.ts           legacy apiFetch helper (not used by the onboarding flow)
 components/ui/       shadcn/ui components: button, card, input
 lib/utils.ts         cn() helper
 styles/globals.css   Tailwind import, design tokens, base styles

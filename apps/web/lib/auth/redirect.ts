@@ -1,7 +1,7 @@
 // Pure routing decisions for auth. No Next runtime imports, so these are unit-testable.
 
 /** Routes that require a signed-in user (docs/SSD.md section 8.1). */
-export const PROTECTED_PATHS = ["/library", "/plan", "/pantry", "/settings"] as const;
+export const PROTECTED_PATHS = ["/onboarding", "/library", "/plan", "/pantry", "/settings"] as const;
 
 export function isProtectedPath(pathname: string): boolean {
   return PROTECTED_PATHS.some((base) => pathname === base || pathname.startsWith(`${base}/`));

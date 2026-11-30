@@ -10,6 +10,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@mise/api-client':
+        specifier: workspace:*
+        version: link:../../packages/api-client
       '@radix-ui/react-slot':
         specifier: 1.5.0
         version: 1.5.0(@types/react@19.1.17)(react@19.1.10)
