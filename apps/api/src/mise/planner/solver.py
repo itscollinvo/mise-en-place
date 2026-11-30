@@ -3,11 +3,11 @@
 import uuid
 from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from enum import StrEnum
-from itertools import pairwise
 
+import structlog
 from ortools.sat.python import cp_model
 
 from mise.planner.ingredients import (
@@ -25,6 +25,7 @@ from mise.schemas.pantry import PantryItemIn, PantryItemOut
 from mise.schemas.recipes import RecipeOut
 
 DAYS = 7
+log = structlog.get_logger(__name__)
 TEXTURE_GROUPS = (
     frozenset({"crispy", "crunchy"}),
     frozenset({"creamy", "saucy", "soupy"}),
@@ -38,6 +39,18 @@ class SolveStatus(StrEnum):
     INFEASIBLE = "infeasible"
     UNKNOWN = "unknown"
     MODEL_INVALID = "model_invalid"
+    ERROR = "error"
+
+
+class SolverKind(StrEnum):
+    CPSAT = "cpsat"
+    GREEDY = "greedy"
+
+
+class RelaxedConstraint(StrEnum):
+    TEXTURE_MINIMUM = "texture_minimum"
+    CUISINE_MINIMUM = "cuisine_minimum"
+    CUISINE_ADJACENCY = "cuisine_adjacency"
 
 
 @dataclass(frozen=True)
@@ -56,11 +69,18 @@ class PlannedMeal:
 
 @dataclass(frozen=True)
 class WeekSolution:
+    """Budget suggestions apply to the reported relaxed constraints on an infeasible result."""
+
     status: SolveStatus
     meals: tuple[PlannedMeal, ...] = ()
     purchases: dict[uuid.UUID, PurchaseLine] = field(default_factory=dict)
     total_cost_cents: int | None = None
     unpriced_recipes: dict[uuid.UUID, str] = field(default_factory=dict)
+    solver: SolverKind = SolverKind.CPSAT
+    relaxed_constraints: tuple[RelaxedConstraint, ...] = ()
+    min_feasible_budget_cents: int | None = None  # Only a proven minimum.
+    feasible_budget_cents: int | None = None  # A feasible amount when optimality is unknown.
+    retry_with_ai_fill: bool = False
 
 
 @dataclass(frozen=True)
@@ -68,6 +88,30 @@ class _Candidate:
     recipe: RecipeOut
     regular: dict[uuid.UUID, int]
     batch: dict[uuid.UUID, int] | None
+
+
+@dataclass(frozen=True)
+class _Week:
+    candidates: tuple[_Candidate, ...]
+    supplies: Mapping[uuid.UUID, Supply]
+    unpriced: dict[uuid.UUID, str]
+    cuisine_count: int
+    household_size: int
+    budget_cents: int
+    locked: Mapping[int, LockedMeal]
+    staples_allowance_cents: int
+    perishable: frozenset[uuid.UUID]
+    liked_cuisines: frozenset[str]
+    weights: PlannerWeights
+    time_limit_seconds: float
+
+
+@dataclass(frozen=True)
+class _VarietyRules:
+    min_cuisines: int
+    require_textures: bool = True
+    max_repeats: int = 0
+    relaxed: tuple[RelaxedConstraint, ...] = ()
 
 
 def _tag(value: str | None) -> str:
@@ -155,7 +199,7 @@ def _variety(
     recipes: Sequence[RecipeOut],
     scheduled: list[list[cp_model.IntVar]],
     selected: list[cp_model.IntVar],
-    min_cuisines: int,
+    rules: _VarietyRules,
 ) -> list[cp_model.IntVar]:
     def present(indices: Sequence[int], name: str) -> cp_model.IntVar:
         flag = model.new_bool_var(name)
@@ -166,11 +210,20 @@ def _variety(
         return flag
 
     cuisines = []
+    repeats = []
     for cuisine, indices in _by_tag([_tag(r.cuisine) for r in recipes]).items():
         cuisines.append(present(indices, f"cuisine_{cuisine}"))
-        for today, tomorrow in pairwise(scheduled):
-            model.add_at_most_one([row[r] for row in (today, tomorrow) for r in indices])
-    model.add(sum(cuisines) >= min_cuisines)
+        for day in range(DAYS - 1):
+            pair = [scheduled[d][r] for d in (day, day + 1) for r in indices]
+            if rules.max_repeats:
+                repeat = model.new_bool_var(f"repeat_{day}_{cuisine}")
+                model.add(sum(pair) <= 1 + repeat)
+                repeats.append(repeat)
+            else:
+                model.add_at_most_one(pair)
+    if repeats:
+        model.add(sum(repeats) <= rules.max_repeats)
+    model.add(sum(cuisines) >= rules.min_cuisines)
 
     textures = []
     recipe_textures = [{_tag(tag) for tag in recipe.texture_tags} for recipe in recipes]
@@ -178,7 +231,8 @@ def _variety(
         flag = present(
             [r for r, tags in enumerate(recipe_textures) if group & tags], f"texture_{g}"
         )
-        model.add(flag == 1)
+        if rules.require_textures:
+            model.add(flag == 1)
         textures.append(flag)
 
     primary_flavors = [_tag(r.flavor_tags[0]) if r.flavor_tags else "" for r in recipes]
@@ -272,18 +326,21 @@ def solve_week(
     staples_allowance_cents: int = STAPLES_ALLOWANCE_CENTS,
     weights: PlannerWeights = DEFAULT_WEIGHTS,
     time_limit_seconds: float = 5.0,
+    recover: bool = False,
+    allow_ai_fill_retry: bool = False,
 ) -> WeekSolution:
-    """Solve once from a safety-filtered pool and unscaled recipe details.
+    """Solve from a safety-filtered pool and matching, unscaled recipe details.
 
-    The caller supplies current quotes, catalog staples, and perishable ingredient IDs.
-    Load recipe details from the same snapshot as the filtered pool.
-    Optional lines are omitted; incomplete required lines are reported as unpriced unless
-    pantry/staple coverage is known. Cuisine is case-insensitive and missing cuisine does not
-    count toward variety. The first flavor tag is primary.
+    Optional ingredient lines are omitted from the cost. The producer must yield a full
+    household's portion of leftovers. The transformer still needs its listed ingredients
+    and may also be cooked fresh. The time limit applies per CP-SAT attempt.
 
-    The producer must supply a full household's portion of leftovers. The transformer still
-    needs its listed ingredients (SSD constraint 4); its leftover base comes from the producer.
-    A tagged transformer can also be cooked fresh using its listed ingredients.
+    Use recover=True for the relaxation ladder, greedy fallback, and budget diagnosis. The
+    greedy attempt uses the same constraints as the CP-SAT attempt that failed. A plan job
+    that can run the cheaper AI-fill pass should also set allow_ai_fill_retry=True. If the
+    result requests a retry, run AI-fill, apply the same hard filters, refresh prices, and
+    call again with the updated pool and allow_ai_fill_retry=False. The household, budget,
+    and locked meals should be carried through the retry.
     """
     if household_size < 1 or min(budget_cents, staples_allowance_cents) < 0:
         raise ValueError("invalid household size, budget, or staples allowance")
@@ -319,37 +376,106 @@ def solve_week(
             batch = recipe_quantities(recipe, household_size + extra, supplies)
         candidates.append(_Candidate(recipe, regular, batch))
 
-    if len(candidates) < DAYS or budget_cents < staples_allowance_cents:
-        return WeekSolution(SolveStatus.INFEASIBLE, unpriced_recipes=unpriced)
+    week = _Week(
+        candidates=tuple(candidates),
+        supplies=supplies,
+        unpriced=unpriced,
+        cuisine_count=len(pool_cuisines),
+        household_size=household_size,
+        budget_cents=budget_cents,
+        locked=locked,
+        staples_allowance_cents=staples_allowance_cents,
+        perishable=perishable,
+        liked_cuisines=frozenset(_tag(value) for value in liked_cuisines) - {""},
+        weights=weights,
+        time_limit_seconds=time_limit_seconds,
+    )
+    strict = _VarietyRules(min(4, week.cuisine_count))
+    if recover:
+        return _recover_week(week, strict, allow_ai_fill_retry=allow_ai_fill_retry)
+    return _solve_cp(week, strict)
+
+
+def _recover_week(week: _Week, strict: _VarietyRules, *, allow_ai_fill_retry: bool) -> WeekSolution:
+    textures = replace(strict, require_textures=False, relaxed=(RelaxedConstraint.TEXTURE_MINIMUM,))
+    cuisines = textures
+    if strict.min_cuisines > 3:
+        cuisines = replace(
+            textures, min_cuisines=3, relaxed=(*textures.relaxed, RelaxedConstraint.CUISINE_MINIMUM)
+        )
+    adjacency = replace(
+        cuisines, max_repeats=1, relaxed=(*cuisines.relaxed, RelaxedConstraint.CUISINE_ADJACENCY)
+    )
+    for rules in dict.fromkeys((strict, textures, cuisines, adjacency)):
+        result = _try_cp(week, rules)
+        if result.status in (SolveStatus.UNKNOWN, SolveStatus.MODEL_INVALID, SolveStatus.ERROR):
+            return _solve_greedy(week, rules) or result
+        if result.status != SolveStatus.INFEASIBLE:
+            return result
+
+    if allow_ai_fill_retry:
+        return replace(result, retry_with_ai_fill=True)
+    cheapest = _try_cp(week, adjacency, minimize_cost=True)
+    if cheapest.status == SolveStatus.OPTIMAL:
+        return replace(result, min_feasible_budget_cents=cheapest.total_cost_cents)
+    if cheapest.status == SolveStatus.FEASIBLE:
+        return replace(result, feasible_budget_cents=cheapest.total_cost_cents)
+    return result
+
+
+def _try_cp(week: _Week, rules: _VarietyRules, *, minimize_cost: bool = False) -> WeekSolution:
+    try:
+        return _solve_cp(week, rules, minimize_cost=minimize_cost)
+    except Exception:
+        log.exception("planner_cpsat_failed", minimize_cost=minimize_cost)
+        return WeekSolution(
+            SolveStatus.ERROR, unpriced_recipes=week.unpriced, relaxed_constraints=rules.relaxed
+        )
+
+
+def _solve_cp(week: _Week, rules: _VarietyRules, *, minimize_cost: bool = False) -> WeekSolution:
+    candidates = week.candidates
+    weights = week.weights
+    empty = WeekSolution(
+        SolveStatus.INFEASIBLE, unpriced_recipes=week.unpriced, relaxed_constraints=rules.relaxed
+    )
+    if len(candidates) < DAYS or (
+        not minimize_cost and week.budget_cents < week.staples_allowance_cents
+    ):
+        return empty
 
     model = cp_model.CpModel()
-    scheduled, selected, batch_vars, reused = _make_schedule(model, candidates, locked)
-    variety = _variety(
-        model, [c.recipe for c in candidates], scheduled, selected, min(4, len(pool_cuisines))
-    )
+    scheduled, selected, batch_vars, reused = _make_schedule(model, candidates, week.locked)
+    variety = _variety(model, [c.recipe for c in candidates], scheduled, selected, rules)
     needs, costs, ingredient_scores = _grocery_model(
-        model, candidates, selected, batch_vars, supplies, perishable, weights
+        model, candidates, selected, batch_vars, week.supplies, week.perishable, weights
     )
-    model.add(sum(costs) + staples_allowance_cents <= budget_cents)
-    liked = {_tag(value) for value in liked_cuisines} - {""}
-    hits = [selected[r] for r, c in enumerate(candidates) if _tag(c.recipe.cuisine) in liked]
-    model.maximize(
-        MILLI
-        * (
-            weights.variety * sum(variety)
-            + weights.leftover * sum(reused.values())
-            + weights.preference * sum(hits)
+    if minimize_cost:
+        model.minimize(sum(costs))  # The fixed staples allowance does not affect the optimum.
+    else:
+        model.add(sum(costs) + week.staples_allowance_cents <= week.budget_cents)
+        hits = [
+            selected[r]
+            for r, c in enumerate(candidates)
+            if _tag(c.recipe.cuisine) in week.liked_cuisines
+        ]
+        model.maximize(
+            MILLI
+            * (
+                weights.variety * sum(variety)
+                + weights.leftover * sum(reused.values())
+                + weights.preference * sum(hits)
+            )
+            + sum(ingredient_scores)
+            - (MILLI // 100) * weights.cost * sum(costs)
         )
-        + sum(ingredient_scores)
-        - (MILLI // 100) * weights.cost * sum(costs)
-    )
 
     solver = cp_model.CpSolver()
     solver.parameters.num_workers = 4
-    solver.parameters.max_time_in_seconds = time_limit_seconds
+    solver.parameters.max_time_in_seconds = week.time_limit_seconds
     status = SolveStatus(solver.status_name(solver.solve(model)).lower())
     if status not in (SolveStatus.OPTIMAL, SolveStatus.FEASIBLE):
-        return WeekSolution(status, unpriced_recipes=unpriced)
+        return replace(empty, status=status)
 
     meals = []
     for day, row in enumerate(scheduled):
@@ -362,11 +488,24 @@ def solve_week(
             else 0
         )
         source_day = day - 1 if incoming is not None and solver.boolean_value(incoming) else None
-        meals.append(PlannedMeal(day, recipe.id, household_size + extra, source_day))
+        meals.append(PlannedMeal(day, recipe.id, week.household_size + extra, source_day))
 
+    purchases = _purchases(week.supplies, {iid: solver.value(var) for iid, var in needs.items()})
+    return replace(
+        empty,
+        status=status,
+        meals=tuple(meals),
+        purchases=purchases,
+        total_cost_cents=plan_cost(purchases.values(), week.staples_allowance_cents),
+    )
+
+
+def _purchases(
+    supplies: Mapping[uuid.UUID, Supply], demands: Mapping[uuid.UUID, int]
+) -> dict[uuid.UUID, PurchaseLine]:
     purchases = {}
-    for iid, need_var in needs.items():
-        supply, need = supplies[iid], solver.value(need_var)
+    for iid, need in demands.items():
+        supply = supplies[iid]
         if not need or not supply.size or supply.unit is None:
             continue
         purchases[iid] = purchase_line(
@@ -379,10 +518,226 @@ def solve_week(
             package_price_cents=supply.price_cents,
             is_staple=supply.staple,
         )
+    return purchases
+
+
+def _greedy_locks(
+    week: _Week, candidates: Mapping[uuid.UUID, _Candidate]
+) -> dict[int, uuid.UUID] | None:
+    fixed = {day: lock.recipe_id for day, lock in week.locked.items()}
+    for day, lock in week.locked.items():
+        if lock.leftover_of is None:
+            continue
+        producer = candidates.get(lock.leftover_of)
+        transformer = candidates.get(lock.recipe_id)
+        previous_lock = week.locked.get(day - 1)
+        if (
+            day == 0
+            or fixed.get(day - 1, lock.leftover_of) != lock.leftover_of
+            or (previous_lock is not None and previous_lock.leftover_of is not None)
+            or producer is None
+            or producer.batch is None
+            or transformer is None
+            or _tag(producer.recipe.leftover_base_tag)
+            != _tag(transformer.recipe.consumes_leftover_tag)
+        ):
+            return None
+        fixed[day - 1] = lock.leftover_of
+    reserved = set(fixed.values())
+    if len(reserved) != len(fixed) or not reserved <= candidates.keys():
+        return None
+    return fixed
+
+
+def _greedy_cost(
+    demands: Mapping[uuid.UUID, int], supplies: Mapping[uuid.UUID, Supply]
+) -> tuple[int, dict[uuid.UUID, int]] | None:
+    """Return whole-package cost and stock remaining in pantry or purchased packages."""
+    cost = 0
+    available = {}
+    for iid, qty in demands.items():
+        supply = supplies[iid]
+        if supply.pantry is None or supply.staple:
+            continue
+        packages = 0
+        if qty > supply.pantry:
+            if not supply.size:
+                return None
+            packages = (qty - supply.pantry + supply.size - 1) // supply.size
+        available[iid] = supply.pantry + packages * supply.size - qty
+        cost += packages * supply.price_cents
+    return cost, available
+
+
+def _remaining_cost_floor(
+    remaining: Sequence[_Candidate],
+    slots: int,
+    available: Mapping[uuid.UUID, int],
+    supplies: Mapping[uuid.UUID, Supply],
+) -> int:
+    # Credit every recipe with the full remaining stock and use fractional package costs
+    # rounded down. Summing the cheapest distinct options underestimates the real cost
+    # even when meals share packages or the same pantry stock.
+    if not slots:
+        return 0
+    floors = []
+    for candidate in remaining:
+        floor = 0
+        for iid, qty in candidate.regular.items():
+            supply = supplies[iid]
+            if supply.size and not supply.staple and supply.pantry is not None:
+                shortfall = max(0, qty - available.get(iid, supply.pantry))
+                floor += shortfall * supply.price_cents // supply.size
+        floors.append(floor)
+    return sum(sorted(floors)[:slots])
+
+
+def _dinner_variety(recipe: RecipeOut) -> set[tuple[str, str | int]]:
+    tags: set[tuple[str, str | int]] = set()
+    if cuisine := _tag(recipe.cuisine):
+        tags.add(("cuisine", cuisine))
+    if recipe.flavor_tags and (flavor := _tag(recipe.flavor_tags[0])):
+        tags.add(("flavor", flavor))
+    textures = {_tag(tag) for tag in recipe.texture_tags}
+    tags.update(("texture", g) for g, group in enumerate(TEXTURE_GROUPS) if textures & group)
+    return tags
+
+
+def _solve_greedy(week: _Week, rules: _VarietyRules) -> WeekSolution | None:
+    candidates = {candidate.recipe.id: candidate for candidate in week.candidates}
+    if len(candidates) < DAYS:
+        return None
+    schedule = _greedy_locks(week, candidates)
+    if schedule is None:
+        return None
+    reused = {day for day, lock in week.locked.items() if lock.leftover_of is not None}
+    batched = {day - 1 for day in reused}
+    demands: Counter[uuid.UUID] = Counter()
+    for day, rid in schedule.items():
+        candidate = candidates[rid]
+        quantities = candidate.batch if day in batched else candidate.regular
+        assert quantities is not None  # Guaranteed for locked producers by _greedy_locks.
+        demands.update(quantities)
+
+    variety = {rid: _dinner_variety(c.recipe) for rid, c in candidates.items()}
+    cuisines = {rid: _tag(c.recipe.cuisine) for rid, c in candidates.items()}
+    covered: set[tuple[str, str | int]] = set().union(*(variety[rid] for rid in schedule.values()))
+    reserved = set(schedule.values())
+    remaining = {rid: c for rid, c in candidates.items() if rid not in reserved}
+    budget = week.budget_cents - week.staples_allowance_cents
+    initial = _greedy_cost(demands, week.supplies)
+    if initial is None or initial[0] > budget:
+        return None
+    cost, _ = initial
+    repeats = sum(
+        cuisines[rid] != "" and cuisines[rid] == cuisines[schedule[day + 1]]
+        for day, rid in schedule.items()
+        if day + 1 in schedule
+    )
+    if repeats > rules.max_repeats:
+        return None
+
+    minimums = {
+        "cuisine": rules.min_cuisines,
+        "texture": len(TEXTURE_GROUPS) if rules.require_textures else 0,
+        "flavor": 3,
+    }
+    possible = covered.union(*(variety[rid] for rid in remaining))
+    if any(sum(group == kind for group, _ in possible) < need for kind, need in minimums.items()):
+        return None
+    for day in range(DAYS):
+        if day in schedule:
+            continue
+        previous_id = schedule.get(day - 1)
+        next_id = schedule.get(day + 1)
+        previous = candidates[previous_id] if previous_id is not None else None
+        slots = DAYS - len(schedule) - 1
+        best: tuple[int, int, uuid.UUID, bool, Counter[uuid.UUID], int] | None = None
+        for rid, candidate in remaining.items():
+            cuisine = cuisines[rid]
+            added_repeats = sum(
+                bool(cuisine) and cuisine == cuisines[neighbor]
+                for neighbor in (previous_id, next_id)
+                if neighbor is not None
+            )
+            if repeats + added_repeats > rules.max_repeats:
+                continue
+            new_tags = covered | variety[rid]
+            if any(
+                sum(group == kind for group, _ in new_tags) + slots < need
+                for kind, need in minimums.items()
+                if kind != "texture" or not slots
+            ):
+                continue
+            others = [other for other_id, other in remaining.items() if other_id != rid]
+
+            batch_extra = None
+            if (
+                previous is not None
+                and previous.batch is not None
+                and day - 1 not in reused
+                and day - 1 not in batched
+                and _tag(previous.recipe.leftover_base_tag)
+                == _tag(candidate.recipe.consumes_leftover_tag)
+            ):
+                batch_extra = Counter(previous.batch) - Counter(previous.regular)
+            for use_leftovers in (False, True) if batch_extra is not None else (False,):
+                updated = demands + Counter(candidate.regular)
+                if use_leftovers and batch_extra is not None:
+                    updated.update(batch_extra)
+                priced = _greedy_cost(updated, week.supplies)
+                if priced is None:
+                    continue
+                updated_cost, available = priced
+                if (
+                    updated_cost > budget
+                    or updated_cost + _remaining_cost_floor(others, slots, available, week.supplies)
+                    > budget
+                ):
+                    continue
+                points = (
+                    week.weights.variety * len(variety[rid] - covered)
+                    + week.weights.leftover * use_leftovers
+                    + week.weights.share * len(demands.keys() & candidate.regular.keys())
+                )
+                score = 100 * points - week.weights.cost * (updated_cost - cost)
+                choice = (score, -updated_cost, rid, use_leftovers, updated, added_repeats)
+                if best is None or choice[:2] > best[:2]:
+                    best = choice
+        if best is None:
+            return None
+        _, negative_cost, rid, use_leftovers, demands, added_repeats = best
+        schedule[day] = rid
+        repeats += added_repeats
+        cost = -negative_cost
+        covered.update(variety[rid])
+        del remaining[rid]
+        if use_leftovers:
+            reused.add(day)
+            batched.add(day - 1)
+
+    meals = tuple(
+        PlannedMeal(
+            day,
+            rid,
+            week.household_size
+            + ((candidates[rid].recipe.leftover_servings or 0) if day in batched else 0),
+            day - 1 if day in reused else None,
+        )
+        for day, rid in sorted(schedule.items())
+    )
+    purchases = _purchases(week.supplies, demands)
+    total = plan_cost(purchases.values(), week.staples_allowance_cents)
+    if total > week.budget_cents or any(
+        sum(group == kind for group, _ in covered) < need for kind, need in minimums.items()
+    ):
+        return None
     return WeekSolution(
-        status,
-        tuple(meals),
+        SolveStatus.FEASIBLE,
+        meals,
         purchases,
-        plan_cost(purchases.values(), staples_allowance_cents),
-        unpriced,
+        total,
+        week.unpriced,
+        solver=SolverKind.GREEDY,
+        relaxed_constraints=rules.relaxed,
     )
