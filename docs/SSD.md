@@ -719,7 +719,7 @@ Pagination uses opaque cursors (`?cursor=&limit=`, default 20). All write endpoi
 | `--secondary` | saffron `#E2B04A` | `#E8C06B` |
 | `--border` | `#E8E0D2` | `#3A352D` |
 
-- Type: **Fraunces** (headings, optical size, weight 500–700) + **Inter** (body/UI), via `next/font`.
+- Type: **Fraunces** (headings, optical size, weight 500–700) + **Inter** (body/UI), bundled with Fontsource.
 - shadcn/ui components themed through CSS variables. Radius 12px on cards, 999px on chips.
 - Cuisine chips use a soft tinted background. Texture and flavor tags are small outline pills with icons (lucide).
 - Mobile-first: 16px gutters, bottom tab bar (`Plan · Library · Import · List`) under `md`, sidebar at `md+`. Touch targets ≥ 44px.

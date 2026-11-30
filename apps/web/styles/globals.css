@@ -89,8 +89,8 @@
   --radius-card: var(--radius);
   --radius-chip: 999px;
 
-  --font-sans: var(--font-inter);
-  --font-serif: var(--font-fraunces);
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-serif: "Fraunces Variable", ui-serif, Georgia, serif;
 }
 
 @layer base {
@@ -105,7 +105,7 @@
   body {
     background-color: var(--background);
     color: var(--foreground);
-    font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+    font-family: var(--font-sans);
     min-height: 100dvh;
     overflow-x: hidden;
   }
@@ -113,7 +113,7 @@
   h1,
   h2,
   h3 {
-    font-family: var(--font-serif), ui-serif, Georgia, serif;
+    font-family: var(--font-serif);
     font-weight: 600;
     letter-spacing: -0.01em;
   }
