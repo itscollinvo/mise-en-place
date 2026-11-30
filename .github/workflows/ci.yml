@@ -105,7 +105,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: supabase/setup-cli@v1
         with:
-          version: latest
+          # Pinned: CLI v3 rejects [inbucket] in supabase/config.toml.
+          version: 2.122.1
       - run: supabase start
       - run: supabase db reset
       - run: supabase test db
