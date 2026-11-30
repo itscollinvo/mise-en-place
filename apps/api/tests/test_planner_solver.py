@@ -8,9 +8,17 @@ from uuid import UUID
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
+from ortools.sat.python import cp_model
 
 from mise.planner.pool import PoolRecipe, PoolResult
-from mise.planner.solver import LockedMeal, SolveStatus, WeekSolution, solve_week
+from mise.planner.solver import (
+    LockedMeal,
+    RelaxedConstraint,
+    SolverKind,
+    SolveStatus,
+    WeekSolution,
+    solve_week,
+)
 from mise.pricing.packages import purchase_line
 from mise.pricing.provider import IngredientInfo, PriceQuote
 from mise.schemas.pantry import PantryItemIn
@@ -90,14 +98,17 @@ class Scenario:
     pantry: dict[UUID, PantryItemIn] = field(default_factory=dict)
     catalog: dict[UUID, IngredientInfo] = field(default_factory=dict)
 
-    def solve(self, budget, **kwargs):
+    def solve(self, budget, *, excluded=None, **kwargs):
+        excluded = excluded or {}
         pool = PoolResult(
             eligible=[
                 PoolRecipe(
                     r.id, USER, r.cook_minutes, tuple(i.ingredient_id for i in r.ingredients)
                 )
                 for r in self.recipes
-            ]
+                if r.id not in excluded
+            ],
+            excluded=excluded,
         )
         return solve_week(
             pool,
@@ -335,3 +346,160 @@ def test_sixty_candidate_week_under_five_seconds():
     assert_week(solution, recipes)
     assert solution.total_cost_cents <= 2400
     assert elapsed < 5
+
+
+@pytest.mark.parametrize("rung", [0, 1, 2, 3])
+def test_recovery_uses_the_first_feasible_rung(rung):
+    recipes = [recipe(i) for i in range(7)]
+    locks = {}
+    if rung >= 1:
+        recipes = [r.model_copy(update={"texture_tags": ["crispy"]}) for r in recipes]
+    if rung >= 2:
+        # The fourth cuisine is in the eligible pool but cannot be priced.
+        recipes[3] = recipe(3, ingredients=[line(None)])
+        recipes.append(recipe(7, cuisine="thai"))
+    if rung == 3:
+        locks = {0: LockedMeal(recipes[0].id), 1: LockedMeal(recipes[4].id)}
+    result = Scenario(recipes).solve(300, recover=True, locked=locks)
+    assert result.status in (SolveStatus.OPTIMAL, SolveStatus.FEASIBLE)
+    assert result.solver == SolverKind.CPSAT
+    assert result.relaxed_constraints == tuple(RelaxedConstraint)[:rung]
+    dinners = [{r.id: r for r in recipes}[m.recipe_id] for m in result.meals]
+    assert sum(a.cuisine == b.cuisine for a, b in pairwise(dinners)) == int(rung == 3)
+    assert all(dinners[day].id == lock.recipe_id for day, lock in locks.items())
+
+
+def test_recovery_does_not_allow_two_adjacent_repeats_or_duplicate_locks():
+    recipes = [recipe(i) for i in range(7)]
+    for locks in (
+        {
+            0: LockedMeal(recipes[0].id),
+            1: LockedMeal(recipes[4].id),
+            3: LockedMeal(recipes[1].id),
+            4: LockedMeal(recipes[5].id),
+        },
+        {0: LockedMeal(recipes[0].id), 4: LockedMeal(recipes[0].id)},
+    ):
+        result = Scenario(recipes).solve(300, recover=True, locked=locks)
+        assert result.status == SolveStatus.INFEASIBLE
+        assert result.min_feasible_budget_cents is None
+        assert result.feasible_budget_cents is None
+        assert not result.meals
+
+
+@pytest.mark.parametrize("proven", [True, False])
+def test_budget_diagnosis_uses_cheapest_package_cost_and_reports_proof(monkeypatch, proven):
+    recipes = [recipe(i, ingredients=[line(qty=600 if i < 2 else 100)]) for i in range(9)]
+    scenario = Scenario(recipes, {FLOUR: quote()})
+    if not proven:
+        solve = cp_model.CpSolver.solve
+
+        def with_unproven_incumbent(self, model):
+            status = solve(self, model)
+            if status == cp_model.OPTIMAL:
+                return cp_model.FEASIBLE
+            return status
+
+        monkeypatch.setattr(cp_model.CpSolver, "solve", with_unproven_incumbent)
+
+    result = scenario.solve(799, recover=True)
+    assert result.status == SolveStatus.INFEASIBLE
+    assert result.min_feasible_budget_cents == (800 if proven else None)
+    assert result.feasible_budget_cents == (None if proven else 800)
+    assert result.total_cost_cents is None
+    assert not result.meals
+    assert not result.purchases
+    assert scenario.solve(800, recover=True).total_cost_cents == 800
+
+
+def test_ai_fill_retry_boundary_precedes_budget_diagnosis():
+    recipes = [recipe(i, ingredients=[line(qty=200)]) for i in range(7)]
+    scenario = Scenario(recipes, {FLOUR: quote()})
+    first = scenario.solve(800, recover=True, allow_ai_fill_retry=True)
+    assert first.status == SolveStatus.INFEASIBLE
+    assert first.retry_with_ai_fill
+    assert first.min_feasible_budget_cents is None
+
+    diagnosed = scenario.solve(800, recover=True, allow_ai_fill_retry=False)
+    assert not diagnosed.retry_with_ai_fill
+    assert diagnosed.min_feasible_budget_cents == 1300
+
+    scenario.recipes.extend(recipe(i) for i in range(7, 11))
+    filled = scenario.solve(800, recover=True, allow_ai_fill_retry=False)
+    assert_week(filled, scenario.recipes)
+    assert filled.relaxed_constraints == ()
+    assert filled.total_cost_cents == 800
+
+
+@pytest.mark.parametrize("failure", ["timeout", "invalid", "exception"])
+def test_greedy_preserves_package_budget_locks_and_filtered_pool(monkeypatch, failure):
+    def fail(self, model):
+        if failure == "exception":
+            raise RuntimeError("solver unavailable")
+        return cp_model.UNKNOWN if failure == "timeout" else cp_model.MODEL_INVALID
+
+    monkeypatch.setattr(cp_model.CpSolver, "solve", fail)
+    recipes = [
+        recipe(
+            0,
+            ingredients=[line(qty=200)],
+            yields_leftovers=True,
+            leftover_servings=2,
+            leftover_base_tag="dough",
+        ),
+        recipe(1, ingredients=[line(qty=100)], consumes_leftover_tag="dough"),
+        *[recipe(i, ingredients=[line(qty=100)]) for i in range(2, 7)],
+        recipe(7),
+    ]
+    locks = {1: LockedMeal(recipes[1].id, recipes[0].id), 6: LockedMeal(recipes[6].id)}
+    scenario = Scenario(recipes, {FLOUR: quote()})
+    excluded = {recipes[7].id: "allergen"}
+    result = scenario.solve(800, recover=True, locked=locks, excluded=excluded)
+    assert_week(result, recipes)
+    assert result.solver == SolverKind.GREEDY
+    assert result.relaxed_constraints == ()
+    assert result.total_cost_cents == 800
+    assert result.purchases[FLOUR].packages == 1
+    assert result.meals[0].recipe_id == recipes[0].id
+    assert result.meals[0].servings == 4
+    assert result.meals[1].leftover_from_day == 0
+    assert result.meals[6].recipe_id == recipes[6].id
+    assert recipes[7].id not in {m.recipe_id for m in result.meals}
+    failed = scenario.solve(799, recover=True, locked=locks, excluded=excluded)
+    assert (
+        failed.status
+        == {
+            "timeout": SolveStatus.UNKNOWN,
+            "invalid": SolveStatus.MODEL_INVALID,
+            "exception": SolveStatus.ERROR,
+        }[failure]
+    )
+    assert not failed.meals
+    assert failed.min_feasible_budget_cents is None
+    assert not scenario.solve(
+        800, recover=True, locked={3: LockedMeal(recipes[7].id)}, excluded=excluded
+    ).meals
+
+
+def test_greedy_only_upgrades_an_optional_leftover_batch_when_affordable(monkeypatch):
+    monkeypatch.setattr(cp_model.CpSolver, "solve", lambda self, model: cp_model.UNKNOWN)
+    recipes = [
+        recipe(
+            0,
+            ingredients=[line(qty=400)],
+            yields_leftovers=True,
+            leftover_servings=2,
+            leftover_base_tag="dough",
+        ),
+        recipe(1, ingredients=[line(qty=100)], consumes_leftover_tag="dough"),
+        *[recipe(i, ingredients=[line(qty=100)]) for i in range(2, 7)],
+    ]
+    scenario = Scenario(recipes, {FLOUR: quote()})
+    locks = {day: LockedMeal(r.id) for day, r in enumerate(recipes) if day != 1}
+    for budget, batch_size, source_day in ((800, 2, None), (1300, 4, 0)):
+        result = scenario.solve(budget, recover=True, locked=locks)
+        assert_week(result, recipes)
+        assert result.solver == SolverKind.GREEDY
+        assert result.total_cost_cents == budget
+        assert result.meals[0].servings == batch_size
+        assert result.meals[1].leftover_from_day == source_day
