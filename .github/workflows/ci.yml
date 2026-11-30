@@ -138,6 +138,21 @@ jobs:
       - run: supabase start
       - run: supabase db reset
       - run: supabase test db
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: apps/api/uv.lock
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Job queue tests against local Postgres
+        working-directory: apps/api
+        env:
+          LLM_MODE: fixture
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: |
+          uv sync --frozen
+          uv run pytest -m db -v
       - name: Stop Supabase
         if: always()
         run: supabase stop --no-backup

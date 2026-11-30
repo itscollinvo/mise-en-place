@@ -41,6 +41,11 @@ strict = true
 python_version = "3.12"
 files = ["src"]
 
+[[tool.mypy.overrides]]
+module = ["asyncpg", "asyncpg.*"]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 env = ["LLM_MODE=fixture"]
+markers = ["db: needs a Postgres at DATABASE_URL with supabase/migrations applied"]

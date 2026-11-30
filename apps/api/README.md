@@ -52,6 +52,48 @@ Both need a bearer token. The id always comes from the verified token, never the
 | GET | `/v1/profile` | The caller's profile, or 404 `not_found` if none exists |
 | PUT | `/v1/profile` | Upsert. Validates household_size 1-12, `weekly_budget_cents` > 0 (integer cents), 5-digit `zip`, diet and allergy enums, dislikes as ingredient uuids, cuisines from the controlled vocabulary. Sets `onboarded_at` on first save |
 
+## Job queue and worker
+
+Background work runs through the Postgres `jobs` table (SSD 1.2, 4.5). There is no HTTP endpoint
+for jobs yet; code enqueues with `PgJobQueue.enqueue(kind, payload, user_id, run_after)` from
+`mise/jobs/queue.py`. Handlers are registered by kind in `mise/jobs/handlers.py` (only `noop` today).
+
+Run the worker (needs `DATABASE_URL`, migrations through `0003_jobs_notify.sql` applied):
+
+```bash
+cd apps/api
+uv run python -m mise.worker
+```
+
+Use a direct or session-mode connection string. `LISTEN jobs_new` does not work through a
+transaction-mode pooler; if listening fails the worker logs `listen_error` and falls back to
+1 s polling.
+
+Lifecycle: `queued` -> `running` (claimed with `FOR UPDATE SKIP LOCKED`, `attempts + 1`, 5 minute
+lease in `lease_expires_at`) -> `succeeded` (`result` stored) or `failed` (`error` stored).
+A failed attempt that may be retried goes back to `queued` with a later `run_after`.
+The worker polls every 1 s when idle and wakes early when an insert fires `pg_notify('jobs_new')`.
+It runs 2 jobs at once and handles SIGTERM/SIGINT by finishing in-flight jobs, then exiting.
+
+Retry rules:
+
+- Raise `TransientJobError` for network, 429 and 5xx errors. The job retries after
+  `2^attempts * 10` seconds (20 s, 40 s, 80 s, 160 s) until `attempts` reaches the max (default 5),
+  then fails. A handler that exceeds its 240 s timeout counts as transient.
+- Raise `PermanentJobError`, or any other exception, to fail at once with no retry. An unknown job
+  kind is permanent. `jobs.error` holds `ExceptionType: message` (500 characters max).
+- If a worker dies, its job stays `running` until the lease expires, then it is returned to the
+  queue (or failed if attempts are used up). Handlers should be idempotent.
+
+Logs record `worker_started`, `job_claimed`, `job_completed`, `job_retried`, `job_failed` with a
+short job id (8 characters), kind and attempt. Payloads, user ids and diet or allergy data are never
+logged.
+
+Tests: the queue rules and worker loop run against an in-memory fake. The SKIP LOCKED and lease
+tests are marked `db` and skipped unless `DATABASE_URL` is set; run them with
+`DATABASE_URL=... uv run pytest -m db` against a database with the migrations applied (the `db` CI
+job does this against `supabase start`).
+
 ## Database layer
 
 `mise.db` holds the async SQLAlchemy engine (`DATABASE_URL`, asyncpg), the `get_session` dependency
