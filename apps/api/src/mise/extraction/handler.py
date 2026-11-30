@@ -1,21 +1,19 @@
 """The `extract_recipe` job handler. Importing this module registers it with the worker."""
 
-from typing import Any
-
 from mise.db.engine import get_sessionmaker
 from mise.db.imports import SqlImportRepo
 from mise.db.ingredients import SqlIngredientMatcher
-from mise.extraction.service import ExtractionDeps, run_extraction
+from mise.extraction.service import ExtractionDeps, run_import
 from mise.extraction.transcript import fetch_transcript
 from mise.extraction.ytdlp import fetch_metadata
 from mise.jobs.handlers import register
-from mise.jobs.queue import Job
+from mise.jobs.queue import Job, JobResult
 from mise.pricing.deps import get_llm_client
 
 
 @register("extract_recipe")
-async def extract_recipe(job: Job) -> dict[str, Any] | None:
-    """Tier 1: cache, metadata, captions, structuring. The result is stored on the job row."""
+async def extract_recipe(job: Job) -> JobResult:
+    """Run URL extraction or structure user-provided text on the same job."""
     async with get_sessionmaker()() as session:
         deps = ExtractionDeps(
             repo=SqlImportRepo(session),
@@ -24,4 +22,4 @@ async def extract_recipe(job: Job) -> dict[str, Any] | None:
             fetch_metadata=fetch_metadata,
             fetch_transcript=fetch_transcript,
         )
-        return await run_extraction(job, deps)
+        return await run_import(job, deps)

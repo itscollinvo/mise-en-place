@@ -1,12 +1,11 @@
 """Registry mapping job kind to an async handler. Real kinds are added by later issues."""
 
 from collections.abc import Awaitable, Callable
-from typing import Any
 
 from mise.jobs.errors import PermanentJobError, TransientJobError
-from mise.jobs.queue import Job
+from mise.jobs.queue import Job, JobResult
 
-Handler = Callable[[Job], Awaitable[dict[str, Any] | None]]
+Handler = Callable[[Job], Awaitable[JobResult]]
 
 HANDLERS: dict[str, Handler] = {}
 
@@ -20,7 +19,7 @@ def register(kind: str) -> Callable[[Handler], Handler]:
 
 
 @register("noop")
-async def noop(job: Job) -> dict[str, Any] | None:
+async def noop(job: Job) -> JobResult:
     """Test kind. payload {"behavior": "transient" | "permanent"} makes it fail on purpose."""
     behavior = job.payload.get("behavior")
     if behavior == "transient":

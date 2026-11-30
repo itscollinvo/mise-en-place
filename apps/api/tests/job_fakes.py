@@ -4,7 +4,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from mise.jobs.queue import FailOutcome, Job
+from mise.jobs.queue import AwaitingInput, FailOutcome, Job, JobResult
 from mise.jobs.rules import (
     DEFAULT_LEASE_SECONDS,
     decide_failure,
@@ -53,6 +53,7 @@ class FakeQueue:
             r
             for r in self.rows.values()
             if r.run_after <= self.now
+            and r.attempts < self.max_attempts
             and (
                 r.status == "queued"
                 or (r.status == "running" and lease_expired(r.lease_expires_at, self.now))
@@ -66,11 +67,24 @@ class FakeQueue:
         row.lease_expires_at = self.now + timedelta(seconds=self.lease_seconds)
         return Job(row.id, row.kind, row.payload, None, row.attempts)
 
-    async def complete(self, job_id: uuid.UUID, result: dict[str, Any] | None = None) -> None:
+    async def complete(
+        self, job_id: uuid.UUID, result: JobResult = None, *, claimed_at: datetime | None = None
+    ) -> None:
         row = self.rows[job_id]
-        row.status, row.result, row.lease_expires_at = "succeeded", result, None
+        row.lease_expires_at = None
+        if isinstance(result, AwaitingInput):
+            row.status, row.result, row.error = "needs_input", result.result, result.error
+        else:
+            row.status, row.result, row.error = "succeeded", result, None
 
-    async def fail(self, job_id: uuid.UUID, error: str, permanent: bool = False) -> FailOutcome:
+    async def fail(
+        self,
+        job_id: uuid.UUID,
+        error: str,
+        permanent: bool = False,
+        *,
+        claimed_at: datetime | None = None,
+    ) -> FailOutcome:
         row = self.rows[job_id]
         row.error = truncate_error(error)
         row.lease_expires_at = None

@@ -14,10 +14,12 @@ from job_fakes import FakeQueue
 from mise.auth import current_user
 from mise.config import get_settings
 from mise.db.imports import JobRow, get_import_repo, get_job_queue
+from mise.errors import ApiError
 from mise.extraction.urls import normalize_url
 from mise.main import create_app
 from mise.routers.imports import get_resolver
 from mise.schemas.imports import split_error
+from mise.schemas.recipes import RecipePatch
 
 USER = uuid.UUID("11111111-1111-1111-1111-111111111111")
 OTHER = uuid.UUID("22222222-2222-2222-2222-222222222222")
@@ -92,6 +94,91 @@ def test_import_enqueues_and_returns_202(client: TestClient, queue: FakeQueue) -
     assert row.kind == "extract_recipe"
     normalized = normalize_url(TIKTOK)
     assert row.payload == {"url": normalized.url, "url_hash": normalized.url_hash}
+
+
+@pytest.mark.parametrize("source_url", [None, TIKTOK])
+def test_text_import_queues_tier_three(
+    client: TestClient, queue: FakeQueue, source_url: str | None
+) -> None:
+    response = client.post(
+        f"{IMPORT}/text", json={"text": "  Recipe text  ", "source_url": source_url}
+    )
+    assert response.status_code == 202
+    body = response.json()
+    row = queue.rows[uuid.UUID(body["job_id"])]
+    assert body["status"] == "queued" and not body["cached"]
+    assert row.kind == "extract_recipe" and row.payload["user_text"] == "Recipe text"
+    assert "url_hash" not in row.payload
+    assert row.payload.get("url") == (normalize_url(source_url).url if source_url else None)
+
+
+@pytest.mark.parametrize("pasted", [" ", "\x00", "a" * 6001])
+def test_invalid_text_is_rejected_before_enqueue(
+    client: TestClient, queue: FakeQueue, pasted: str
+) -> None:
+    assert client.post(f"{IMPORT}/text", json={"text": pasted}).status_code == 422
+    assert not queue.rows
+
+
+def test_waiting_job_shows_partial_draft_and_structuring_tier(
+    client: TestClient, repo: FakeImportRepo
+):
+    job_id = uuid.uuid4()
+    draft = {**draft_result(), "needs_input": True}
+    repo.add_job(USER, JobRow(job_id, "needs_input", draft, "NO_TEXT: Paste the recipe text."))
+    result = client.get(f"/v1/jobs/{job_id}").json()
+    assert result["status"] == "needs_input" and result["needs_input"]
+    assert result["draft"]["title"] == draft["draft"]["title"]
+    assert result["error_code"] == "NO_TEXT"
+    repo.add_job(USER, JobRow(job_id, "running", draft, None, text_submitted=True))
+    result = client.get(f"/v1/jobs/{job_id}").json()
+    assert result["status"] == "structuring" and result["tier"] == 3
+
+
+def test_job_mutation_routes_forward_owner_and_validated_input(client: TestClient):
+    job_id, recipe_id = uuid.uuid4(), uuid.uuid4()
+
+    class Mutations:
+        calls: list[tuple[str, Any]] = []
+
+        def check_job(self, owner: uuid.UUID, requested_id: uuid.UUID) -> None:
+            assert owner == USER
+            if requested_id != job_id:
+                raise ApiError(404, "not_found", "Job not found")
+
+        async def submit_text(
+            self, owner: uuid.UUID, requested_id: uuid.UUID, pasted: str
+        ) -> JobRow:
+            self.check_job(owner, requested_id)
+            self.calls.append(("text", pasted))
+            return JobRow(job_id, "queued", None, None, text_submitted=True)
+
+        async def confirm(
+            self, owner: uuid.UUID, requested_id: uuid.UUID, edits: RecipePatch | None
+        ) -> uuid.UUID:
+            self.check_job(owner, requested_id)
+            self.calls.append(("confirm", edits.title if edits else None))
+            return recipe_id
+
+        async def cancel(self, owner: uuid.UUID, requested_id: uuid.UUID) -> None:
+            self.check_job(owner, requested_id)
+            self.calls.append(("cancel", None))
+
+    repo = Mutations()
+    client.app.dependency_overrides[get_import_repo] = lambda: repo  # type: ignore[attr-defined]
+    response = client.post(f"/v1/jobs/{job_id}/text", json={"text": "  Some recipe  "})
+    assert response.status_code == 202 and response.json()["tier"] == 3
+    assert client.post(f"/v1/jobs/{job_id}/confirm").json() == {"recipe_id": str(recipe_id)}
+    response = client.post(f"/v1/jobs/{job_id}/confirm", json={"draft": {"title": "Edited"}})
+    assert response.json() == {"recipe_id": str(recipe_id)}
+    assert client.delete(f"/v1/jobs/{job_id}").status_code == 204
+    assert client.post(f"/v1/jobs/{uuid.uuid4()}/confirm").status_code == 404
+    assert repo.calls == [
+        ("text", "Some recipe"),
+        ("confirm", None),
+        ("confirm", "Edited"),
+        ("cancel", None),
+    ]
 
 
 def test_cache_hit_returns_200_with_a_readable_job(

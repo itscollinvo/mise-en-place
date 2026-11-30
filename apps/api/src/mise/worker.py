@@ -126,11 +126,14 @@ class Worker:
             await self._fail(job, "job timed out", permanent=False)
         except TransientJobError as exc:
             await self._fail(job, f"{type(exc).__name__}: {exc}", permanent=False)
-        except Exception as exc:  # every other exception type is permanent
+        except PermanentJobError as exc:
             await self._fail(job, f"{type(exc).__name__}: {exc}", permanent=True)
+        except Exception as exc:
+            # Unexpected dependency exceptions can include SQL parameters or pasted text.
+            await self._fail(job, type(exc).__name__, permanent=True)
         else:
             try:
-                await self.queue.complete(job.id, result)
+                await self.queue.complete(job.id, result, claimed_at=job.claimed_at)
                 log.info("job_completed", job=jid, kind=job.kind)
             except Exception as exc:
                 log.error("complete_error", job=jid, error_type=type(exc).__name__)
@@ -138,9 +141,13 @@ class Worker:
     async def _fail(self, job: Job, error: str, permanent: bool) -> None:
         jid = short_id(job.id)
         try:
-            outcome = await self.queue.fail(job.id, truncate_error(error), permanent)
+            outcome = await self.queue.fail(
+                job.id, truncate_error(error), permanent, claimed_at=job.claimed_at
+            )
         except Exception as exc:
             log.error("fail_error", job=jid, error_type=type(exc).__name__)
+            return
+        if outcome == "ignored":
             return
         event = "job_retried" if outcome == "retried" else "job_failed"
         log.warning(

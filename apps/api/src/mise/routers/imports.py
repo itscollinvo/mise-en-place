@@ -1,6 +1,4 @@
-"""Import endpoints (SSD 7): start an extraction and read its job. Ownership comes from the
-verified JWT; a job that is not the caller's is a 404 (never 403). URLs, captions and drafts are
-never logged."""
+"""Start imports, supply missing text and confirm drafts for the authenticated owner."""
 
 import uuid
 from datetime import UTC, datetime
@@ -10,13 +8,22 @@ from fastapi import APIRouter, Depends, Response
 
 from mise.auth import current_user
 from mise.config import get_settings
-from mise.db.imports import KIND, ImportRepo, get_import_repo, get_job_queue
+from mise.db.imports import KIND, ImportRepo, JobRow, get_import_repo, get_job_queue, text_payload
 from mise.errors import ApiError
 from mise.extraction.service import cache_cutoff, copy_for_user, validate_import_url
 from mise.extraction.urls import InvalidUrl, Resolver, system_resolver
 from mise.jobs.queue import JobQueue
 from mise.log import get_logger
-from mise.schemas.imports import ImportAccepted, ImportRequest, JobOut, job_out
+from mise.schemas.imports import (
+    ConfirmJobOut,
+    ConfirmJobRequest,
+    ImportAccepted,
+    ImportRequest,
+    JobOut,
+    JobTextRequest,
+    TextImportRequest,
+    job_out,
+)
 
 router = APIRouter(prefix="/v1", tags=["imports"])
 log = get_logger("mise.imports")
@@ -71,19 +78,45 @@ async def import_recipe(
         response.status_code = 200
         return ImportAccepted(job_id=job_id, status="succeeded", cached=True)
 
+    job_id = await _enqueue_import(uid, payload, repo, queue)
+    log.info("import_enqueued", platform=target.platform)
+    return ImportAccepted(job_id=job_id, status="queued")
+
+
+async def _enqueue_import(
+    uid: uuid.UUID, payload: dict[str, str], repo: ImportRepo, queue: JobQueue
+) -> uuid.UUID:
     limit = get_settings().IMPORTS_PER_DAY
-    day = now.date()
+    day = datetime.now(UTC).date()
     if not await repo.try_consume_import(uid, day, limit):
         raise ApiError(
             429, "rate_limited", f"Daily import limit of {limit} reached. Try again tomorrow."
         )
     try:
-        job_id = await queue.enqueue(KIND, payload, user_id=uid)
+        return await queue.enqueue(KIND, payload, user_id=uid)
     except Exception:
         await repo.refund_import(uid, day)
         raise
-    log.info("import_enqueued", platform=target.platform)
+
+
+@router.post("/recipes/import/text", operation_id="importRecipeText", status_code=202)
+async def import_recipe_text(
+    body: TextImportRequest, user_id: UserId, repo: Repo, queue: Queue, resolver: ResolverDep
+) -> ImportAccepted:
+    uid = _uid(user_id)
+    payload = text_payload(body.text)
+    if body.source_url is not None:
+        try:
+            target = await validate_import_url(body.source_url, resolver)
+        except InvalidUrl as exc:
+            raise ApiError(400, exc.code, str(exc)) from None
+        payload["url"] = target.url
+    job_id = await _enqueue_import(uid, payload, repo, queue)
     return ImportAccepted(job_id=job_id, status="queued")
+
+
+def _job_out(row: JobRow) -> JobOut:
+    return job_out(row.id, row.status, row.result, row.error, text_submitted=row.text_submitted)
 
 
 @router.get("/jobs/{job_id}", operation_id="getJob")
@@ -91,4 +124,25 @@ async def get_job(job_id: uuid.UUID, user_id: UserId, repo: Repo) -> JobOut:
     row = await repo.get_job(_uid(user_id), job_id)
     if row is None:
         raise ApiError(404, "not_found", "Job not found")
-    return job_out(row.id, row.status, row.result, row.error)
+    return _job_out(row)
+
+
+@router.post("/jobs/{job_id}/text", operation_id="submitJobText", status_code=202)
+async def submit_job_text(
+    job_id: uuid.UUID, body: JobTextRequest, user_id: UserId, repo: Repo
+) -> JobOut:
+    return _job_out(await repo.submit_text(_uid(user_id), job_id, body.text))
+
+
+@router.post("/jobs/{job_id}/confirm", operation_id="confirmJob")
+async def confirm_job(
+    job_id: uuid.UUID, user_id: UserId, repo: Repo, body: ConfirmJobRequest | None = None
+) -> ConfirmJobOut:
+    recipe_id = await repo.confirm(_uid(user_id), job_id, body.draft if body else None)
+    return ConfirmJobOut(recipe_id=recipe_id)
+
+
+@router.delete("/jobs/{job_id}", operation_id="cancelJob", status_code=204)
+async def cancel_job(job_id: uuid.UUID, user_id: UserId, repo: Repo) -> Response:
+    await repo.cancel(_uid(user_id), job_id)
+    return Response(status_code=204)
