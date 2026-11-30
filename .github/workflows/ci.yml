@@ -32,14 +32,17 @@ jobs:
           filters: |
             web:
               - 'apps/web/**'
+              - '.github/workflows/ci.yml'
               - 'packages/**'
               - 'pnpm-lock.yaml'
               - 'package.json'
             api:
               - 'apps/api/**'
               - 'packages/**'
+              - '.github/workflows/ci.yml'
             supabase:
               - 'supabase/**'
+              - '.github/workflows/ci.yml'
             codegen:
               - 'apps/api/**'
               - 'packages/api-client/**'
