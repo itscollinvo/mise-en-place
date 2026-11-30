@@ -351,7 +351,7 @@ export interface components {
              */
             needs_tier2: boolean;
             /** Platform */
-            platform?: ("tiktok" | "instagram" | "facebook" | "youtube") | null;
+            platform?: ("tiktok" | "instagram" | "facebook" | "youtube" | "web") | null;
             /** Source Url */
             source_url?: string | null;
             /**

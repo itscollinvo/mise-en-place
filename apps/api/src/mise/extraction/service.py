@@ -4,13 +4,15 @@ The flow depends only on the ports in `ExtractionDeps`, so tests run it with fak
 logs captions, transcripts or model output; logs carry counts and error types only.
 """
 
+import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Any
 
 from mise.db.imports import ImportRepo
-from mise.extraction import heuristic
+from mise.extraction import heuristic, jsonld, pagetext, web
 from mise.extraction.errors import SourceError
 from mise.extraction.structurer import structure_recipe
 from mise.extraction.urls import (
@@ -25,7 +27,7 @@ from mise.extraction.urls import (
 from mise.extraction.ytdlp import VideoMetadata
 from mise.jobs.errors import PermanentJobError, TransientJobError
 from mise.jobs.queue import Job
-from mise.llm.client import MODEL_NAME, LLMClient
+from mise.llm.client import MODEL_NAME, LLMClient, LLMResult
 from mise.llm.errors import (
     LLMBudgetExceeded,
     LLMError,
@@ -41,11 +43,12 @@ log = get_logger("mise.extraction")
 
 CACHE_DAYS = 90
 LOW_CONFIDENCE = 0.6  # SSD 4.3: below this the user should review or paste text
-SUPPORTED_PLATFORMS = ("tiktok", "instagram", "facebook", "youtube")
-UNSUPPORTED_MESSAGE = "Only TikTok, Instagram, Facebook and YouTube video links can be imported."
+JSONLD_CONFIDENCE = 0.9  # a complete schema.org Recipe is the site's own data
+MODEL_JSONLD = "jsonld"
 
 MetadataFetcher = Callable[[str], Awaitable[VideoMetadata]]
 TranscriptFetcher = Callable[[str], Awaitable[str | None]]
+PageFetcher = Callable[[str], Awaitable[str]]
 
 
 @dataclass
@@ -57,6 +60,8 @@ class ExtractionDeps:
     fetch_transcript: TranscriptFetcher
     resolver: Resolver = system_resolver
     now: Callable[[], datetime] = lambda: datetime.now(UTC)  # noqa: E731
+    # Web pages; None means `web.fetch_page` with `resolver` for the SSRF checks of every hop.
+    fetch_page: PageFetcher | None = None
 
 
 def cache_cutoff(now: datetime) -> datetime:
@@ -66,8 +71,6 @@ def cache_cutoff(now: datetime) -> datetime:
 async def validate_import_url(raw: str, resolver: Resolver = system_resolver) -> NormalizedUrl:
     """Normalize and SSRF-check an import URL. Raises InvalidUrl."""
     normalized = normalize_url(raw)
-    if normalized.platform not in SUPPORTED_PLATFORMS:
-        raise InvalidUrl("unsupported_url", UNSUPPORTED_MESSAGE)
     await ensure_public_host(normalized.host, resolver)
     return normalized
 
@@ -121,6 +124,86 @@ async def build_draft(data: dict[str, Any], matcher: IngredientMatcher) -> Recip
     )
 
 
+async def call_structurer(
+    llm: LLMClient,
+    user_id: uuid.UUID,
+    *,
+    platform: str,
+    title: str,
+    caption: str,
+    transcript: str | None = None,
+) -> LLMResult:
+    """The structuring call with model errors mapped to job errors (transient or permanent)."""
+    try:
+        return await structure_recipe(
+            llm, user_id, platform=platform, title=title, caption=caption, transcript=transcript
+        )
+    except (LLMUnavailable, LLMTimeout):
+        raise TransientJobError("model server unavailable or timed out") from None
+    except LLMBudgetExceeded:
+        raise SourceError(
+            "LLM_BUDGET_EXCEEDED", "Daily AI limit reached. Paste the recipe text instead."
+        ) from None
+    except LLMSchemaError:
+        raise SourceError("STRUCTURING_FAILED", "Could not structure this recipe.") from None
+    except LLMError:
+        raise PermanentJobError("STRUCTURING_FAILED: Could not structure this recipe.") from None
+
+
+async def run_web_extraction(
+    user_id: uuid.UUID, target: NormalizedUrl, deps: ExtractionDeps
+) -> dict[str, Any]:
+    """Web path (SSD 4.2): schema.org Recipe JSON-LD first, the model on the page text otherwise.
+
+    A JSON-LD recipe with a title, an ingredient and a step is used as is (no model call).
+    There is no audio for a web page, so `needs_tier2` stays false; `needs_input` asks the user
+    to review or paste text when the model is unsure or the recipe is incomplete.
+    """
+    fetch = deps.fetch_page or partial(web.fetch_page, resolver=deps.resolver)
+    page = await fetch(target.url)
+
+    fields = jsonld.recipe_from_html(page)
+    if fields is not None and jsonld.is_complete(fields):
+        data, confidence, model, needs_input = fields, JSONLD_CONFIDENCE, MODEL_JSONLD, False
+        author = fields["author_handle"]
+    else:
+        title, text = pagetext.page_text(page)
+        if not text:
+            raise SourceError("NO_TEXT", "This page has no text to read. Paste the recipe text.")
+        llm = await call_structurer(deps.llm, user_id, platform="web", title=title, caption=text)
+        data = llm.data
+        if not data["is_recipe"]:
+            raise SourceError("NOT_A_RECIPE", "This page does not look like a recipe.")
+        confidence = float(data["confidence"])
+        model, needs_input = (
+            MODEL_NAME,
+            (confidence < LOW_CONFIDENCE or not data["is_recipe_complete"]),
+        )
+        author = fields["author_handle"] if fields is not None else None
+
+    draft = await build_draft(data, deps.matcher)
+    log.info(
+        "extract_structured",
+        platform="web",
+        source=model,
+        ingredient_count=len(draft.ingredients),
+        unmatched_count=sum(1 for i in draft.ingredients if i.match_status == "unmatched"),
+        confidence=round(confidence, 2),
+    )
+    return {
+        "tier": 1,
+        "platform": "web",
+        "source_url": target.url,
+        "author_handle": author,
+        "draft": draft.model_dump(mode="json"),
+        "extraction_confidence": confidence,
+        "model_used": model,
+        "needs_tier2": False,
+        "needs_input": needs_input,
+        "cached": False,
+    }
+
+
 async def run_extraction(job: Job, deps: ExtractionDeps) -> dict[str, Any]:
     """Run tier 1 for one job and return the result to store on the job row."""
     raw_url = job.payload.get("url")
@@ -138,6 +221,9 @@ async def run_extraction(job: Job, deps: ExtractionDeps) -> dict[str, Any]:
         log.info("extract_cache_hit", platform=target.platform)
         return copy_for_user(cached)
 
+    if target.platform == "web":
+        return await run_web_extraction(job.user_id, target, deps)
+
     meta = await deps.fetch_metadata(target.url)
     video_id = youtube_video_id(target.url) if target.platform == "youtube" else None
     transcript = await deps.fetch_transcript(video_id) if video_id else None
@@ -147,25 +233,14 @@ async def run_extraction(job: Job, deps: ExtractionDeps) -> dict[str, Any]:
         raise SourceError("NO_TEXT", "This video has no caption to read. Paste the recipe text.")
     sufficient = heuristic.text_is_sufficient("\n".join(t for t in (caption, transcript) if t))
 
-    try:
-        llm = await structure_recipe(
-            deps.llm,
-            job.user_id,
-            platform=target.platform,
-            title=meta.title,
-            caption=caption,
-            transcript=transcript,
-        )
-    except (LLMUnavailable, LLMTimeout):
-        raise TransientJobError("model server unavailable or timed out") from None
-    except LLMBudgetExceeded:
-        raise SourceError(
-            "LLM_BUDGET_EXCEEDED", "Daily AI limit reached. Paste the recipe text instead."
-        ) from None
-    except LLMSchemaError:
-        raise SourceError("STRUCTURING_FAILED", "Could not structure this recipe.") from None
-    except LLMError:
-        raise PermanentJobError("STRUCTURING_FAILED: Could not structure this recipe.") from None
+    llm = await call_structurer(
+        deps.llm,
+        job.user_id,
+        platform=target.platform,
+        title=meta.title,
+        caption=caption,
+        transcript=transcript,
+    )
 
     data = llm.data
     if not data["is_recipe"]:

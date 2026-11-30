@@ -5,6 +5,7 @@ match the current request; to replace them with real model answers see "Re-recor
 fixtures" in apps/api/README.md (tests/record_extraction_fixtures.py).
 """
 
+from pathlib import Path
 from typing import Any
 
 SAMPLES: dict[str, dict[str, Any]] = {
@@ -146,3 +147,23 @@ RESPONSES: dict[str, dict[str, Any]] = {
         ],
     ),
 }
+
+# The web fallback sample: the page is tests/fixtures/web/no_jsonld.html (no JSON-LD, so the model
+# runs on its cleaned text). Recorded as tests/fixtures/llm/save_recipe.<hash>.json like the rest.
+WEB_PAGE_PATH = Path(__file__).parent / "fixtures" / "web" / "no_jsonld.html"
+WEB_RESPONSE: dict[str, Any] = _recipe(
+    title="Grandma's Oat Pancakes",
+    servings=4,
+    cook_minutes=20,
+    confidence=0.85,
+    ingredients=[
+        _ing("1 cup rolled oats", "rolled oats", 1, "cup"),
+        _ing("1 cup milk", "milk", 1, "cup"),
+        _ing("1 egg", "egg", 1, None),
+        _ing("1 tbsp honey", "honey", 1, "tbsp"),
+    ],
+    steps=[
+        {"text": "Blend the oats, milk, egg and honey.", "timer_seconds": None},
+        {"text": "Cook spoonfuls on a hot pan for 2 minutes per side.", "timer_seconds": 120},
+    ],
+)

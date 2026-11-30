@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from mise.extraction.errors import ERROR_CODES
 
 JobStatus = Literal["queued", "running", "succeeded", "failed"]
-ExtractionPlatform = Literal["tiktok", "instagram", "facebook", "youtube"]
+ExtractionPlatform = Literal["tiktok", "instagram", "facebook", "youtube", "web"]
 MatchStatus = Literal["matched", "unmatched"]
 MODEL_CACHE = "cache"
 
@@ -94,7 +94,7 @@ def split_error(raw: str | None) -> tuple[str | None, str | None]:
     m = _ERROR_RE.match(raw.strip())
     if m and m.group("code") in ERROR_CODES:
         return m.group("code"), m.group("msg").strip()
-    return "EXTRACTION_FAILED", "We could not read this video. Paste the recipe text instead."
+    return "EXTRACTION_FAILED", "We could not read this link. Paste the recipe text instead."
 
 
 def job_out(

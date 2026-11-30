@@ -581,7 +581,8 @@
                   "tiktok",
                   "instagram",
                   "facebook",
-                  "youtube"
+                  "youtube",
+                  "web"
                 ],
                 "type": "string"
               },

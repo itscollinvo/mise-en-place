@@ -154,8 +154,9 @@ def test_failed_enqueue_refunds_the_allowance(client: TestClient, repo: FakeImpo
     ("url", "code"),
     [
         ("ftp://www.tiktok.com/x", "unsupported_scheme"),
-        ("http://127.0.0.1/admin", "unsupported_url"),
-        ("https://example.com/recipe", "unsupported_url"),
+        ("http://127.0.0.1/admin", "blocked_host"),
+        ("http://localhost/recipe", "blocked_host"),
+        ("http://printer.local/recipe", "blocked_host"),
         ("https://www.tiktok.com:8080/@a/video/1", "invalid_url"),
     ],
 )
@@ -165,6 +166,37 @@ def test_bad_urls_are_400_and_cost_nothing(
     r = client.post(IMPORT, json={"url": url})
     assert r.status_code == 400 and r.json()["error"]["code"] == code
     assert queue.rows == {} and repo.counts == {}
+
+
+def test_web_url_is_accepted_and_counts_against_the_limit(
+    client: TestClient, repo: FakeImportRepo, queue: FakeQueue
+) -> None:
+    r = client.post(IMPORT, json={"url": "https://recipes.example/lemon-chicken?utm_source=x"})
+    assert r.status_code == 202 and r.json()["cached"] is False
+    payload = next(iter(queue.rows.values())).payload
+    assert payload["url"] == "https://recipes.example/lemon-chicken"
+    assert sum(repo.counts.values()) == 1
+
+
+def test_web_url_cache_hit_is_200_and_free(client: TestClient, repo: FakeImportRepo) -> None:
+    url = "https://recipes.example/lemon-chicken"
+    repo.cache[normalize_url(url).url_hash] = {**draft_result(), "platform": "web"}
+    r = client.post(IMPORT, json={"url": url + "?fbclid=1"})
+    assert r.status_code == 200 and r.json()["cached"] is True
+    assert repo.counts == {}
+
+
+def test_web_url_is_rate_limited_like_video(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("IMPORTS_PER_DAY", "1")
+    get_settings.cache_clear()
+    try:
+        assert client.post(IMPORT, json={"url": "https://recipes.example/a"}).status_code == 202
+        r = client.post(IMPORT, json={"url": "https://recipes.example/b"})
+        assert r.status_code == 429 and r.json()["error"]["code"] == "rate_limited"
+    finally:
+        get_settings.cache_clear()
 
 
 def test_private_dns_answer_is_400(client: TestClient, queue: FakeQueue) -> None:
