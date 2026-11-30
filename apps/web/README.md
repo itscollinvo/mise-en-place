@@ -35,6 +35,21 @@ Known gap: `dislikes` in the API is a list of canonical ingredient UUIDs, and th
 The editor validates the same way the API does (`lib/recipes/recipe-form.ts`): servings 1 to 24, quantity 0 or more with at most 3 decimal places, at least one ingredient and one step, and the field lengths in `apps/api/src/mise/schemas/recipes.py`. Units are suggested from `COMMON_UNITS` (copied from that file, since the generated client does not include it), and any text is accepted.
 
 API gaps: `RecipeOut` has no "Ingredients verified" field, so the verified toggle is not in the UI. The API has no per-ingredient cost, only `est_cost_cents` for the whole recipe, so the read view shows that total. The source card shows `source_type`, `source_url`, and the creator credit built from `author_handle` and `platform`.
+## Library
+
+`/library` (protected by `middleware.ts`) lists the signed-in user's recipes (docs/PRD.md US-9, docs/SSD.md section 8.1). It is one screen on mobile, with no horizontal page scroll.
+
+- Name search: a text field that sends `q` after a 300 ms pause, or at once on Enter. Max 100 characters.
+- Cuisine chips: "All" plus the schema's controlled cuisine list. The first 8 show by default, with "More cuisines" for the rest. Sent as `cuisine`.
+- Source chips: All, Video, Link, Manual, AI. Sent as `source_type`.
+- Filters live in the URL (`/library?q=&cuisine=&source=`), so a reload or a shared link keeps them.
+- Cards show the title, cuisine, servings, and a source badge. Each card links to `/recipes/[id]`.
+- "Load more" follows `next_cursor` with TanStack Query `useInfiniteQuery`. The page size is 20.
+- States: loading skeleton; "No recipes yet" when the library is empty; "No recipes match" with a clear button for an active search or filter; an error with a retry.
+
+Endpoint: `GET /v1/recipes` with `cuisine`, `q`, `source_type`, `cursor`, and `limit`, through `createApiClient()` with the Supabase Bearer token. Code: `app/library/page.tsx`, `components/library/` (view and query hook), `lib/library/filters.ts` (URL and query mapping, unit tested).
+
+Known gap: the library has no ingredient search. docs/PRD.md US-9 says "or ingredient", but `GET /v1/recipes` has no ingredient filter, so this page searches by name only.
 
 ## Auth setup
 
@@ -77,6 +92,7 @@ Never put the service role key in the web app. It belongs to the API only.
 | `pnpm lint` | ESLint |
 | `pnpm typecheck` | `tsc --noEmit` |
 | `pnpm test` | Vitest: auth redirects, onboarding validation and flow, API client, home gate, recipe model and screen |
+| `pnpm test` | Vitest: auth redirects, onboarding validation and flow, API client, home gate, library view and filters |
 
 ## Layout
 
@@ -86,12 +102,14 @@ middleware.ts        refreshes the Supabase session; redirects signed-out users 
 components/          providers, site header and nav, placeholder page
 components/auth/     login form, sign-out button
 components/onboarding/ onboarding flow, step fields, home-page profile gate
+components/library/  library list view, filter chips, recipes query hook
 lib/supabase/        browser, server, and middleware Supabase clients; env helper
 lib/auth/redirect.ts pure redirect and `next` helpers (unit tested)
 lib/api-client.ts    typed API client (packages/api-client) with the Supabase Bearer token
 lib/onboarding/      onboarding form model: option lists, validation, profile mapping (unit tested)
 lib/recipes/         recipe form model (validation, PATCH body, scaling display) and request helpers
 components/recipes/  recipe screen (queries and mutations), read view, editor
+lib/library/         library URL and query mapping (unit tested)
 lib/api.ts           legacy apiFetch helper (not used by the onboarding flow)
 components/ui/       shadcn/ui components: button, card, input
 lib/utils.ts         cn() helper
