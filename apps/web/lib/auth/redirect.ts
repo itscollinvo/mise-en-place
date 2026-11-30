@@ -4,6 +4,7 @@
 export const PROTECTED_PATHS = [
   "/onboarding",
   "/library",
+  "/import",
   "/recipes",
   "/plan",
   "/pantry",

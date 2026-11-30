@@ -84,6 +84,7 @@ export interface IngredientRow {
   unit: string;
   prep_note: string;
   optional: boolean;
+  unmatched?: boolean;
 }
 
 export interface StepRow {
@@ -176,7 +177,19 @@ export function formatQtyInput(qty: number | null | undefined): string {
   return String(qty);
 }
 
-export function formFromRecipe(recipe: RecipeOut): RecipeForm {
+type RecipeFormSource = Pick<
+  RecipeOut,
+  "title" | "servings" | "cuisine" | "flavor_tags" | "texture_tags" | "cook_minutes" |
+    "yields_leftovers" | "leftover_servings" | "leftover_base_tag" | "consumes_leftover_tag"
+> & {
+  notes?: RecipeOut["notes"];
+  ingredients: (Omit<IngredientOut, "id" | "position" | "canonical_name" | "ingredient_id"> & {
+    id?: string;
+  })[];
+  steps: Pick<StepOut, "text" | "timer_seconds">[];
+};
+
+export function formFromRecipe(recipe: RecipeFormSource): RecipeForm {
   return {
     title: recipe.title,
     servings: recipe.servings === null ? "" : String(recipe.servings),
@@ -191,12 +204,13 @@ export function formFromRecipe(recipe: RecipeOut): RecipeForm {
     consumes_leftover_tag: recipe.consumes_leftover_tag ?? "",
     ingredients: recipe.ingredients.map((line) => ({
       key: nextRowKey("ing"),
-      id: line.id,
+      id: line.id ?? null,
       raw_text: line.raw_text ?? "",
       qty: formatQtyInput(line.qty),
       unit: line.unit ?? "",
       prep_note: line.prep_note ?? "",
       optional: line.optional,
+      unmatched: line.id === undefined && line.match_status === "unmatched",
     })),
     steps: recipe.steps.map((step) => ({
       key: nextRowKey("step"),
@@ -310,6 +324,28 @@ function stepPayloadFromForm(step: StepRow): StepPayload {
 
 function stepPayloadFromRecipe(step: StepOut): StepPayload {
   return { text: step.text, timer_seconds: step.timer_seconds };
+}
+
+/** All editable fields, for confirming an import after editor validation. */
+export function buildRecipePayload(form: RecipeForm): components["schemas"]["RecipeCreate"] {
+  const servings = parseServings(form.servings);
+  const cook = parseCookMinutes(form.cook_minutes);
+  const leftover = parseServings(form.leftover_servings);
+  return {
+    title: form.title.trim(),
+    servings: servings.ok ? servings.value : null,
+    cuisine: nullIfBlank(form.cuisine),
+    flavor_tags: normalizeTags(form.flavor_tags),
+    texture_tags: normalizeTags(form.texture_tags),
+    cook_minutes: cook.ok ? cook.value : null,
+    notes: nullIfBlank(form.notes),
+    yields_leftovers: form.yields_leftovers,
+    leftover_servings: leftover.ok ? leftover.value : null,
+    leftover_base_tag: nullIfBlank(form.leftover_base_tag),
+    consumes_leftover_tag: nullIfBlank(form.consumes_leftover_tag),
+    ingredients: form.ingredients.map(ingredientPayloadFromForm),
+    steps: form.steps.map(stepPayloadFromForm),
+  };
 }
 
 /**

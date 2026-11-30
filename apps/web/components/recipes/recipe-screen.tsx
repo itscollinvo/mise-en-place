@@ -13,6 +13,7 @@ import { createApiClient } from "@/lib/api-client";
 import {
   buildRecipePatch,
   clampServings,
+  formFromRecipe,
   type RecipeForm,
   type RecipePatch,
 } from "@/lib/recipes/recipe-form";
@@ -158,7 +159,7 @@ export function RecipeScreen({ recipeId }: RecipeScreenProps) {
         />
       ) : (
         <RecipeEditor
-          recipe={recipe}
+          initialForm={() => formFromRecipe(recipe)}
           saving={saveMutation.isPending}
           saveError={saveMutation.isError ? saveErrorMessage(saveMutation.error) : null}
           onSave={handleSave}
