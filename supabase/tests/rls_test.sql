@@ -53,7 +53,7 @@ select throws_ok($$insert into public.recipes (user_id, title) values ('bbbbbbbb
 select throws_ok($$insert into public.recipe_steps (recipe_id, position, text) values ('bbbbbbbb-1111-0000-0000-000000000002', 2, 'spoof')$$, '42501', null, 'A cannot insert a step on B recipe');
 
 -- Reference data: readable, not writable. jobs: not accessible.
-select is((select count(*)::int from public.ingredients), 1, 'authenticated can read ingredients');
+select is((select count(*)::int from public.ingredients where name = 'test onion'), 1, 'authenticated can read ingredients');
 select throws_ok($$insert into public.ingredients (name) values ('nope')$$, '42501', null, 'authenticated cannot write ingredients');
 select throws_ok($$select * from public.jobs$$, '42501', null, 'authenticated cannot touch jobs');
 
