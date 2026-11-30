@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from mise.auth import current_user
 from mise.errors import register_error_handlers
 from mise.log import configure_logging
-from mise.routers import profile
+from mise.routers import prices, profile
 
 
 class Health(BaseModel):
@@ -33,6 +33,7 @@ def create_app() -> FastAPI:
         return Me(id=user_id)
 
     app.include_router(profile.router)
+    app.include_router(prices.router)
 
     return app
 
