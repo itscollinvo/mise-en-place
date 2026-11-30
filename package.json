@@ -1,0 +1,12 @@
+{
+  "name": "mise-en-place",
+  "private": true,
+  "packageManager": "pnpm@10.28.0",
+  "scripts": {
+    "dev": "pnpm -r --parallel --if-present dev",
+    "lint": "pnpm -r --if-present lint",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "test": "pnpm -r --if-present test",
+    "gen:api": "node scripts/gen-api.mjs"
+  }
+}

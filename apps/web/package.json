@@ -1,0 +1,10 @@
+{
+  "name": "@mise/web",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "lint": "echo \"not yet implemented (see JYR-12)\"",
+    "typecheck": "echo \"not yet implemented (see JYR-12)\"",
+    "test": "echo \"not yet implemented (see JYR-12)\""
+  }
+}
