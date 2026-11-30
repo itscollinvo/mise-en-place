@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     LLM_DAILY_TOKEN_CAP_PER_USER: int = 200_000
     LLM_TIMEOUT_SECONDS: float = 90.0
     LLM_RECORD_FIXTURES: bool = False
+    IMPORTS_PER_DAY: int = 15
 
     @property
     def jwks_url(self) -> str:

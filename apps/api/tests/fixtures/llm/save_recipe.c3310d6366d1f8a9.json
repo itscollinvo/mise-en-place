@@ -1,0 +1,62 @@
+{
+  "response": {
+    "is_recipe": true,
+    "is_recipe_complete": true,
+    "confidence": 0.9,
+    "missing": [],
+    "servings": 6,
+    "cook_minutes": 35,
+    "cuisine": "mediterranean",
+    "flavor_tags": [],
+    "texture_tags": [],
+    "yields_leftovers": true,
+    "leftover_servings": 3,
+    "leftover_base_tag": "roast_chicken",
+    "consumes_leftover_tag": null,
+    "title": "Sheet Pan Lemon Chicken",
+    "ingredients": [
+      {
+        "raw_text": "2 lb chicken thighs",
+        "name": "chicken thigh",
+        "qty": 2,
+        "unit": "lb",
+        "prep_note": null,
+        "optional": false
+      },
+      {
+        "raw_text": "2 tbsp olive oil",
+        "name": "olive oil",
+        "qty": 2,
+        "unit": "tbsp",
+        "prep_note": null,
+        "optional": false
+      },
+      {
+        "raw_text": "1 lemon, sliced",
+        "name": "lemon",
+        "qty": 1,
+        "unit": null,
+        "prep_note": "sliced",
+        "optional": false
+      },
+      {
+        "raw_text": "3 cloves garlic",
+        "name": "garlic",
+        "qty": 3,
+        "unit": "clove",
+        "prep_note": null,
+        "optional": false
+      }
+    ],
+    "steps": [
+      {
+        "text": "Roast at 425F for 35 minutes.",
+        "timer_seconds": 2100
+      }
+    ]
+  },
+  "usage": {
+    "input_tokens": 56,
+    "output_tokens": 300
+  }
+}

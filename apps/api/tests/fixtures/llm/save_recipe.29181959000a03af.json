@@ -1,0 +1,66 @@
+{
+  "response": {
+    "is_recipe": true,
+    "is_recipe_complete": true,
+    "confidence": 0.8,
+    "missing": [],
+    "servings": 4,
+    "cook_minutes": 25,
+    "cuisine": "american",
+    "flavor_tags": [],
+    "texture_tags": [],
+    "yields_leftovers": false,
+    "leftover_servings": null,
+    "leftover_base_tag": null,
+    "consumes_leftover_tag": null,
+    "title": "Creamy Tomato Soup",
+    "ingredients": [
+      {
+        "raw_text": "28 oz crushed tomatoes",
+        "name": "crushed tomatoes",
+        "qty": 28,
+        "unit": "oz",
+        "prep_note": null,
+        "optional": false
+      },
+      {
+        "raw_text": "1 onion",
+        "name": "onion",
+        "qty": 1,
+        "unit": null,
+        "prep_note": null,
+        "optional": false
+      },
+      {
+        "raw_text": "2 cups vegetable stock",
+        "name": "vegetable stock",
+        "qty": 2,
+        "unit": "cup",
+        "prep_note": null,
+        "optional": false
+      },
+      {
+        "raw_text": "1/2 cup cream",
+        "name": "cream",
+        "qty": 0.5,
+        "unit": "cup",
+        "prep_note": null,
+        "optional": false
+      }
+    ],
+    "steps": [
+      {
+        "text": "Simmer for twenty minutes.",
+        "timer_seconds": 1200
+      },
+      {
+        "text": "Blend.",
+        "timer_seconds": null
+      }
+    ]
+  },
+  "usage": {
+    "input_tokens": 87,
+    "output_tokens": 300
+  }
+}

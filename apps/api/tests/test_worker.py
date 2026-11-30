@@ -18,7 +18,7 @@ async def _run_until(worker: Worker, done: Any, timeout: float = 5.0) -> None:
 
 
 def test_noop_registered_only() -> None:
-    assert set(HANDLERS) == {"noop"}
+    assert set(HANDLERS) == {"noop", "extract_recipe"}
 
 
 def test_worker_runs_noop_and_shuts_down() -> None:
