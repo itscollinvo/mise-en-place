@@ -1,7 +1,7 @@
+import Link from "next/link";
+
 import { OnboardingGate } from "@/components/onboarding/onboarding-gate";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 
 export default function HomePage() {
   return (
@@ -16,29 +16,9 @@ export default function HomePage() {
         </p>
       </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Paste a video link</CardTitle>
-          <CardDescription>Importing recipes is not available yet.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form className="flex flex-col gap-3 sm:flex-row">
-            <Input
-              type="url"
-              name="videoUrl"
-              inputMode="url"
-              autoComplete="off"
-              placeholder="Paste a video link"
-              aria-label="Paste a video link"
-              disabled
-              className="h-14 text-base"
-            />
-            <Button type="submit" disabled className="h-14 sm:w-auto">
-              Import recipe
-            </Button>
-          </form>
-        </CardContent>
-      </Card>
+      <Button asChild className="self-start">
+        <Link href="/import">Import a recipe</Link>
+      </Button>
     </section>
   );
 }

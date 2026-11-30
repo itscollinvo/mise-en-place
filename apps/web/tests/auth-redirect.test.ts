@@ -12,6 +12,14 @@ describe("onboarding route", () => {
 });
 
 describe("getAuthRedirect", () => {
+  it("guards both import entry and job review", () => {
+    for (const pathname of ["/import", "/import/abc/review"]) {
+      expect(getAuthRedirect({ pathname, search: "", authenticated: false })).toBe(
+        `/login?next=${encodeURIComponent(pathname)}`,
+      );
+    }
+  });
+
   it("guards the recipe detail route", () => {
     expect(getAuthRedirect({ pathname: "/recipes/abc", search: "", authenticated: false })).toBe(
       "/login?next=%2Frecipes%2Fabc",

@@ -10,7 +10,6 @@ import {
   COMMON_UNITS,
   SERVINGS_MAX,
   SERVINGS_MIN,
-  formFromRecipe,
   moveItem,
   nextRowKey,
   normalizeTags,
@@ -18,7 +17,6 @@ import {
   type FormErrors,
   type IngredientRow,
   type RecipeForm,
-  type RecipeOut,
   type StepRow,
 } from "@/lib/recipes/recipe-form";
 
@@ -29,17 +27,26 @@ const SELECT_CLASS =
 const ERROR_RING = "border-accent";
 
 interface RecipeEditorProps {
-  /** The saved recipe. The form starts from it. */
-  recipe: RecipeOut;
+  initialForm: () => RecipeForm;
+  saveLabel?: string;
   saving: boolean;
+  saveDisabled?: boolean;
   saveError: string | null;
   /** Called only with a form that passed validation. */
   onSave: (form: RecipeForm) => void;
   onCancel: () => void;
 }
 
-export function RecipeEditor({ recipe, saving, saveError, onSave, onCancel }: RecipeEditorProps) {
-  const [form, setForm] = useState<RecipeForm>(() => formFromRecipe(recipe));
+export function RecipeEditor({
+  initialForm,
+  saveLabel = "Save changes",
+  saving,
+  saveDisabled,
+  saveError,
+  onSave,
+  onCancel,
+}: RecipeEditorProps) {
+  const [form, setForm] = useState(initialForm);
   const [submitted, setSubmitted] = useState(false);
   // Errors show after the first save attempt, then track the form as it changes.
   const errors: FormErrors = submitted ? validateRecipeForm(form) : {};
@@ -193,6 +200,9 @@ export function RecipeEditor({ recipe, saving, saveError, onSave, onCancel }: Re
           {form.ingredients.map((row, index) => (
             <li key={row.key} className="flex flex-col gap-3 rounded-card border border-border bg-surface p-4">
               <p className="text-sm font-medium text-muted">Ingredient {index + 1}</p>
+              {row.unmatched ? (
+                <p className="text-sm text-accent">No ingredient match. Check this line.</p>
+              ) : null}
               <Field
                 id={`${row.key}-raw`}
                 label="Ingredient line"
@@ -338,8 +348,8 @@ export function RecipeEditor({ recipe, saving, saveError, onSave, onCancel }: Re
           </p>
         ) : null}
         <div className="flex flex-wrap gap-3">
-          <Button className="flex-1" onClick={handleSave} disabled={saving}>
-            {saving ? "Saving..." : "Save changes"}
+          <Button className="flex-1" onClick={handleSave} disabled={saving || saveDisabled}>
+            {saving ? "Saving..." : saveLabel}
           </Button>
           <Button variant="outline" onClick={onCancel} disabled={saving}>
             Cancel
