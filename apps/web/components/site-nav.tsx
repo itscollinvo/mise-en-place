@@ -1,6 +1,6 @@
 "use client";
 
-import { BookOpen, CalendarDays, Package, Settings, type LucideIcon } from "lucide-react";
+import { BookOpen, CalendarDays, Link2, Package, Settings, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
@@ -12,6 +12,7 @@ type NavItem = { href: string; label: string; icon: LucideIcon };
 export const NAV_ITEMS: NavItem[] = [
   { href: "/plan", label: "Plan", icon: CalendarDays },
   { href: "/library", label: "Library", icon: BookOpen },
+  { href: "/import", label: "Import", icon: Link2 },
   { href: "/pantry", label: "Pantry", icon: Package },
   { href: "/settings", label: "Settings", icon: Settings },
 ];
@@ -58,7 +59,7 @@ export function MobileNav() {
       aria-label="Primary"
       className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-surface/95 backdrop-blur md:hidden"
     >
-      <ul className="mx-auto grid max-w-5xl grid-cols-4 px-2 pb-[env(safe-area-inset-bottom)]">
+      <ul className="mx-auto grid max-w-5xl grid-cols-5 px-2 pb-[env(safe-area-inset-bottom)]">
         {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
           const active = isActive(pathname, href);
           return (

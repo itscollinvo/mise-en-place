@@ -14,11 +14,9 @@ describe("home page", () => {
     cleanup();
   });
 
-  it("renders a disabled 'Paste a video link' input", () => {
+  it("links to the recipe import flow", () => {
     render(<HomePage />);
 
-    const input = screen.getByPlaceholderText("Paste a video link");
-    expect(input).toBeInstanceOf(HTMLInputElement);
-    expect((input as HTMLInputElement).disabled).toBe(true);
+    expect(screen.getByRole("link", { name: "Import a recipe" }).getAttribute("href")).toBe("/import");
   });
 });
