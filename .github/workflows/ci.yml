@@ -55,8 +55,13 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+<<<<<<< HEAD
       - uses: pnpm/action-setup@v4 # version is read from packageManager in package.json
       - uses: actions/setup-node@v7
+=======
+      - uses: pnpm/action-setup@v6 # version is read from packageManager in package.json
+      - uses: actions/setup-node@v4
+>>>>>>> origin/master
         with:
           node-version: lts/*
           cache: pnpm
