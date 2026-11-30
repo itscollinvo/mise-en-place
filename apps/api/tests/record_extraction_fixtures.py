@@ -17,13 +17,16 @@ import json
 import sys
 import uuid
 from pathlib import Path
+from typing import Any
 
-from extraction_samples import RESPONSES, SAMPLES
+from extraction_samples import RESPONSES, SAMPLES, WEB_PAGE_PATH, WEB_RESPONSE
+from mise.extraction.pagetext import page_text
 from mise.extraction.structurer import (
     CALL_NAME,
     MAX_TOKENS,
     SAVE_RECIPE_SCHEMA,
     SYSTEM_PROMPT,
+    WEB_SYSTEM_PROMPT,
     build_user_message,
     structure_recipe,
 )
@@ -32,13 +35,20 @@ from mise.llm.client import FIXTURE_DIR, LLMClient, build_payload, fixture_path,
 USER = uuid.UUID("11111111-1111-1111-1111-111111111111")
 
 
+def all_samples() -> dict[str, dict[str, Any]]:
+    """The video samples plus the web fallback page (its title and cleaned text)."""
+    title, text = page_text(WEB_PAGE_PATH.read_text(encoding="utf-8"))
+    return {**SAMPLES, "web": {"title": title, "caption": text, "transcript": None}}
+
+
 def write_handwritten() -> None:
-    for platform, sample in SAMPLES.items():
+    responses = {**RESPONSES, "web": WEB_RESPONSE}
+    for platform, sample in all_samples().items():
         user = build_user_message(
             platform, sample["title"], sample["caption"], sample["transcript"]
         )
         payload = build_payload(
-            system=SYSTEM_PROMPT,
+            system=WEB_SYSTEM_PROMPT if platform == "web" else SYSTEM_PROMPT,
             user=user,
             schema=SAVE_RECIPE_SCHEMA,
             schema_name=CALL_NAME,
@@ -46,7 +56,7 @@ def write_handwritten() -> None:
         )
         path: Path = fixture_path(FIXTURE_DIR, CALL_NAME, request_hash(payload))
         rec = {
-            "response": RESPONSES[platform],
+            "response": responses[platform],
             "usage": {"input_tokens": len(user) // 4, "output_tokens": 300},
         }
         path.write_text(json.dumps(rec, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -55,7 +65,7 @@ def write_handwritten() -> None:
 
 async def record_live() -> None:
     client = LLMClient()
-    for platform, sample in SAMPLES.items():
+    for platform, sample in all_samples().items():
         await structure_recipe(
             client,
             USER,

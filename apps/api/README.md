@@ -174,8 +174,8 @@ recipes or fewer than 4 cuisines) is a later issue.
 
 ## Import endpoints (tier 1 video extraction)
 
-Paste a TikTok, Instagram, Facebook or YouTube link; the worker reads public metadata and
-captions and structures them into a **draft** recipe (SSD 4). A draft is not a saved recipe: the
+Paste a TikTok, Instagram, Facebook or YouTube link (or a recipe web page, below); the worker
+reads public metadata and captions and structures them into a **draft** recipe (SSD 4). A draft is not a saved recipe: the
 confirm step is a later issue. Both endpoints need a bearer token.
 
 | Method | Path | Notes |
@@ -189,8 +189,8 @@ Rules:
   The URL is normalized (lowercase host, `m.`/`www.` folded to one host, tracking params such as
   `utm_*`, `igsh`, `si`, `fbclid` and the fragment dropped; `youtu.be` and `/shorts/` rewritten to
   the watch URL) and `sha256` of the result is the cache key. Short-link hosts (`vm.tiktok.com`,
-  `fb.watch`) are not expanded; yt-dlp follows them. Blog or other non-video URLs are rejected with
-  `unsupported_url` for now.
+  `fb.watch`) are not expanded; yt-dlp follows them. Any other host is a web page (see "Web page
+  import" below).
 - **SSRF:** the host is resolved and every address must be globally routable. Private, loopback,
   link-local, CGNAT, multicast and reserved ranges, IP literals in those ranges, `localhost` and
   `.local`/`.internal` names are rejected. The check runs again in the worker, since DNS can change
@@ -236,7 +236,9 @@ instead"). Captions, titles, drafts and URLs are never logged (counts and error 
 ### Re-record the extraction fixtures
 
 The structuring call is tested with `tests/fixtures/llm/save_recipe.<hash>.json` for four sample
-captions (one per platform, in `tests/extraction_samples.py`). The checked-in files were written by
+captions (one per platform, in `tests/extraction_samples.py`) and one web page without JSON-LD
+(`tests/fixtures/web/no_jsonld.html`, whose title and cleaned text the recorder sends with the web
+system prompt). The checked-in files were written by
 hand to match the current request, not recorded from a model. The hash covers the system prompt,
 schema and message layout, so changing `mise/extraction/structurer.py` needs new fixtures. Delete
 the old `save_recipe.*.json` files, then either record real answers against a local llama-server:
@@ -250,6 +252,45 @@ LLM_MODE=live LLM_RECORD_FIXTURES=1 LLM_BASE_URL=http://127.0.0.1:8080 \
 or write the hand-made answers with
 `uv run python tests/record_extraction_fixtures.py --handwritten`. Commit the new files and re-run
 `uv run pytest`.
+
+### Web page import (URL path)
+
+Any `http`/`https` link that is not one of the four video hosts is a web page (`platform: "web"`).
+It goes through the same endpoints, daily limit (15, a cache hit is free), cache (normalized URL
+hash, 90 days) and job result shape as video imports. Code: `mise/extraction/web.py` (fetch),
+`jsonld.py` (parse), `pagetext.py` (clean), and `run_web_extraction` in `service.py`, which runs
+inside the same `extract_recipe` job handler.
+
+1. **Fetch.** `httpx`, 10 s in total, `User-Agent: MisePlanner/0.1 (+recipe import)`, no cookies.
+   At most 3 redirects, followed by hand: every hop (scheme `http`/`https`, no credentials, no
+   custom port, DNS resolved with every address public) is checked like the first URL, and a
+   private target is never requested (`UNSUPPORTED_URL`). The body is read as a stream and cut off
+   at 5 MB (`FETCH_FAILED`, "too large"). Only `text/html` is accepted. `429`, `408`, `5xx`,
+   timeouts and network errors are transient (retried); other `4xx` fail at once with
+   `FETCH_FAILED`. The web fetcher connects directly to a checked IP address for each hop and
+   uses the original hostname for the HTTP Host header and TLS certificate verification.
+2. **JSON-LD first.** Every `<script type="application/ld+json">` is parsed (a bare object, a
+   list, `@graph` and `mainEntity` are searched; invalid blocks are skipped). The first object
+   whose `@type` is or contains `Recipe` is used. Mapped: `name` (title), `recipeIngredient`
+   (raw text kept; quantity, a known unit, name and a note after a comma parsed with a simple
+   regex), `recipeInstructions` (string, list of strings, `HowToStep`, `HowToSection`),
+   `recipeYield` (first integer, 1 to 24), `recipeCuisine` (only when it matches the controlled
+   list), `totalTime` else `cookTime` (ISO 8601, minutes), `author.name` (as `author_handle`).
+   Anything the page does not give stays null or empty; tags, leftovers and step timers are
+   never filled. With a title, at least one ingredient and one step the draft is used as is:
+   no model call, `model_used: "jsonld"`, `extraction_confidence: 0.9`.
+3. **Model fallback.** With no recipe, or an incomplete one, the page's visible text goes to the
+   same `save_recipe` call: `script`, `style`, `nav`, `footer`, `header` (and `noscript`, `svg`,
+   `template`, `iframe`) removed, whitespace collapsed, cut to 6000 characters, sent inside the
+   `<caption>` delimiter with tag-like text neutralized, under a web variant of the system prompt
+   (`WEB_SYSTEM_PROMPT`, so the video fixtures keep their hashes). The same token cap and
+   `is_recipe` / `confidence` / `is_recipe_complete` handling as tier 1 applies.
+4. **Result.** Same fields as a video job. `needs_tier2` is always false (a page has no audio);
+   `needs_input` is true when confidence is below 0.6 or the model says the recipe is incomplete,
+   which is when the client should offer paste-text.
+
+Error codes: `UNSUPPORTED_URL`, `FETCH_FAILED`, `NO_TEXT` (no visible text), `NOT_A_RECIPE`,
+`STRUCTURING_FAILED`, `LLM_BUDGET_EXCEEDED`. Page text, titles and URLs are never logged.
 
 ## Job queue and worker
 
