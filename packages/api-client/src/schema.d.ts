@@ -38,6 +38,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/planner/pool": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Pool */
+        get: operations["getPlannerPool"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/prices": {
         parameters: {
             query?: never;
@@ -139,6 +156,21 @@ export interface components {
             /** Liked */
             liked?: ("american" | "mexican" | "italian" | "french" | "spanish" | "greek" | "mediterranean" | "middle_eastern" | "turkish" | "moroccan" | "ethiopian" | "west_african" | "indian" | "pakistani" | "thai" | "vietnamese" | "chinese" | "japanese" | "korean" | "filipino" | "indonesian" | "malaysian" | "caribbean" | "brazilian" | "peruvian" | "cajun_creole" | "german" | "british" | "eastern_european" | "other")[];
         };
+        /** ExcludedCounts */
+        ExcludedCounts: {
+            /** Allergen */
+            allergen: number;
+            /** Diet */
+            diet: number;
+            /** Disliked */
+            disliked: number;
+            /** Not Owned */
+            not_owned: number;
+            /** Too Long */
+            too_long: number;
+            /** Unmatched With Allergies */
+            unmatched_with_allergies: number;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -200,6 +232,14 @@ export interface components {
         Me: {
             /** Id */
             id: string;
+        };
+        /** PoolOut */
+        PoolOut: {
+            /** Eligible Count */
+            eligible_count: number;
+            /** Eligible Recipe Ids */
+            eligible_recipe_ids: string[];
+            excluded: components["schemas"]["ExcludedCounts"];
         };
         /** PriceOverrideIn */
         PriceOverrideIn: {
@@ -590,6 +630,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Me"];
+                };
+            };
+        };
+    };
+    getPlannerPool: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PoolOut"];
                 };
             };
         };
