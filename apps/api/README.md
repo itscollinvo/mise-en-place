@@ -90,6 +90,28 @@ places once at the end. Missing quantities stay missing. The client shows fracti
 
 Ingredient names are never logged, only counts. `tests/test_recipes_db.py` (`-m db`) needs a
 database with migrations and `supabase/seed.sql` applied.
+## Pantry endpoints
+
+All need a bearer token. The owner always comes from the token. An item that is not the caller's
+returns 404 `not_found` (never 403) with the same body as a missing one. The API uses the service
+role, so every query in `mise.db.pantry` filters on `user_id`.
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/v1/pantry?cursor=&limit=` | Caller's items sorted by ingredient name. `limit` 1-200, default 100. Response `{items, next_cursor}`; pass `next_cursor` back as `cursor` (opaque; a bad one is 400) |
+| POST | `/v1/pantry` | Body `{ingredient_id, quantity?, unit?}`. 201 with the item. 404 if the ingredient is not in the catalog. 409 `conflict` if the caller already has that ingredient |
+| PATCH | `/v1/pantry/{id}` | Change `quantity` and/or `unit`. Only sent fields change; `null` clears. An empty body is 422 |
+| DELETE | `/v1/pantry/{id}` | 204 |
+
+Each item has `id`, `ingredient_id`, `name`, `is_staple`, `quantity`, `unit`, `updated_at`.
+`quantity` is `numeric(10,3)`: >= 0 with at most 3 decimal places (more is a 422, not rounded);
+null means "have some". `unit` is free text stored as given (max 32). `is_staple` is the
+ingredient's catalog flag, read-only: `pantry_items` has no such column (SSD 3.2), so it cannot be
+sent (unknown body fields are 422). The duplicate rule follows the schema's
+`unique (user_id, ingredient_id)`: POST never upserts, edit the existing item with PATCH. The
+planner's use of the pantry ($0 pricing) is a later issue. Names are never logged, only ids.
+`tests/test_pantry_db.py` (`-m db`) needs a database with migrations and `supabase/seed.sql`.
+
 ## Price endpoints
 
 All need a bearer token. Money is integer cents. Overrides are scoped to the token's user.

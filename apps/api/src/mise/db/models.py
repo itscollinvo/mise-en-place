@@ -95,6 +95,21 @@ class Ingredient(Base):
     is_staple: Mapped[bool] = mapped_column(Boolean)
 
 
+class PantryItem(Base):
+    __tablename__ = "pantry_items"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    ingredient_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    # null = "have some" (treated as covering one recipe's need)
+    qty: Mapped[Decimal | None] = mapped_column(Numeric(10, 3))
+    unit: Mapped[str | None] = mapped_column(Text)
+    expires_on: Mapped[date | None] = mapped_column(Date)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class Recipe(Base):
     __tablename__ = "recipes"
 
