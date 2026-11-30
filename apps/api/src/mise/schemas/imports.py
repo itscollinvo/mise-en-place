@@ -5,11 +5,15 @@ import re
 import uuid
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 from mise.extraction.errors import ERROR_CODES
+from mise.extraction.structurer import MAX_TEXT_CHARS
+from mise.schemas.recipes import RecipePatch
 
-JobStatus = Literal["queued", "running", "succeeded", "failed"]
+JobStatus = Literal[
+    "queued", "running", "structuring", "needs_input", "succeeded", "failed", "cancelled"
+]
 ExtractionPlatform = Literal["tiktok", "instagram", "facebook", "youtube", "web"]
 MatchStatus = Literal["matched", "unmatched"]
 MODEL_CACHE = "cache"
@@ -17,6 +21,36 @@ MODEL_CACHE = "cache"
 
 class ImportRequest(BaseModel):
     url: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2048)]
+
+
+class JobTextRequest(BaseModel):
+    text: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_TEXT_CHARS)
+    ]
+
+    @field_validator("text")
+    @classmethod
+    def no_null_characters(cls, value: str) -> str:
+        if "\x00" in value:
+            raise ValueError("Recipe text cannot contain null characters")
+        return value
+
+
+class TextImportRequest(JobTextRequest):
+    source_url: (
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2048)]
+        | None
+    ) = None
+
+
+class ConfirmJobRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    draft: RecipePatch | None = None
+
+
+class ConfirmJobOut(BaseModel):
+    recipe_id: uuid.UUID
 
 
 class DraftIngredient(BaseModel):
@@ -71,6 +105,7 @@ class JobOut(BaseModel):
     draft: RecipeDraft | None = None
     extraction_confidence: float | None = None
     model_used: str | None = None
+    recipe_id: uuid.UUID | None = None
     # True when the text was thin or the recipe incomplete, so tier 2 (audio) should run.
     needs_tier2: bool = False
     # True when confidence is below 0.6: the user should review or paste text (tier 3).
@@ -98,21 +133,35 @@ def split_error(raw: str | None) -> tuple[str | None, str | None]:
 
 
 def job_out(
-    job_id: uuid.UUID, status: str, result: dict[str, Any] | None, error: str | None
+    job_id: uuid.UUID,
+    status: str,
+    result: dict[str, Any] | None,
+    error: str | None,
+    *,
+    text_submitted: bool = False,
 ) -> JobOut:
-    """Build the API view of a job row. The draft is only exposed on success."""
-    out = JobOut(job_id=job_id, status=status)  # type: ignore[arg-type]
-    if status == "succeeded" and result:
-        out.tier = result.get("tier")
+    """Build the API view of a job row, including partial drafts when input is needed."""
+    public_status = "structuring" if text_submitted and status == "running" else status
+    out = JobOut.model_validate(
+        {"job_id": job_id, "status": public_status, "tier": 3 if text_submitted else None}
+    )
+    if status in ("succeeded", "needs_input") and result:
+        out.tier = out.tier or result.get("tier")
         out.platform = result.get("platform")
         out.source_url = result.get("source_url")
         out.author_handle = result.get("author_handle")
         out.draft = RecipeDraft.model_validate(result["draft"]) if result.get("draft") else None
         out.extraction_confidence = result.get("extraction_confidence")
         out.model_used = result.get("model_used")
+        out.recipe_id = uuid.UUID(result["recipe_id"]) if result.get("recipe_id") else None
         out.needs_tier2 = bool(result.get("needs_tier2"))
         out.needs_input = bool(result.get("needs_input"))
         out.cached = bool(result.get("cached"))
-    elif status == "failed":
+    if status in ("failed", "needs_input"):
         out.error_code, out.error = split_error(error)
+    if status == "needs_input":
+        out.needs_input = True
+        if out.error is None:
+            out.error_code = "MORE_TEXT_NEEDED"
+            out.error = "Paste recipe text or edit the draft to finish the import."
     return out

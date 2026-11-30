@@ -26,7 +26,7 @@ from mise.extraction.urls import (
 )
 from mise.extraction.ytdlp import VideoMetadata
 from mise.jobs.errors import PermanentJobError, TransientJobError
-from mise.jobs.queue import Job
+from mise.jobs.queue import AwaitingInput, Job, JobResult
 from mise.llm.client import MODEL_NAME, LLMClient, LLMResult
 from mise.llm.errors import (
     LLMBudgetExceeded,
@@ -43,8 +43,18 @@ log = get_logger("mise.extraction")
 
 CACHE_DAYS = 90
 LOW_CONFIDENCE = 0.6  # SSD 4.3: below this the user should review or paste text
+REVIEW_CONFIDENCE = 0.75
 JSONLD_CONFIDENCE = 0.9  # a complete schema.org Recipe is the site's own data
 MODEL_JSONLD = "jsonld"
+PASTE_CODES = {
+    "UNSUPPORTED_URL",
+    "PRIVATE_VIDEO",
+    "TOO_LONG",
+    "NO_TEXT",
+    "FETCH_FAILED",
+    "STRUCTURING_FAILED",
+    "LLM_BUDGET_EXCEEDED",
+}
 
 MetadataFetcher = Callable[[str], Awaitable[VideoMetadata]]
 TranscriptFetcher = Callable[[str], Awaitable[str | None]]
@@ -77,7 +87,11 @@ async def validate_import_url(raw: str, resolver: Resolver = system_resolver) ->
 
 def copy_for_user(cached: dict[str, Any]) -> dict[str, Any]:
     """A cached result re-labelled as a free copy: no model, no cost."""
-    return {**cached, "model_used": MODEL_CACHE, "cached": True}
+    return {
+        **{key: value for key, value in cached.items() if key != "recipe_id"},
+        "model_used": MODEL_CACHE,
+        "cached": True,
+    }
 
 
 def compose_text(meta: VideoMetadata) -> str:
@@ -132,11 +146,18 @@ async def call_structurer(
     title: str,
     caption: str,
     transcript: str | None = None,
+    user_text: str | None = None,
 ) -> LLMResult:
     """The structuring call with model errors mapped to job errors (transient or permanent)."""
     try:
         return await structure_recipe(
-            llm, user_id, platform=platform, title=title, caption=caption, transcript=transcript
+            llm,
+            user_id,
+            platform=platform,
+            title=title,
+            caption=caption,
+            transcript=transcript,
+            user_text=user_text,
         )
     except (LLMUnavailable, LLMTimeout):
         raise TransientJobError("model server unavailable or timed out") from None
@@ -202,6 +223,65 @@ async def run_web_extraction(
         "needs_input": needs_input,
         "cached": False,
     }
+
+
+async def run_import(job: Job, deps: ExtractionDeps) -> JobResult:
+    """Route an import attempt and park recoverable jobs until the user supplies input."""
+    pasted = job.payload.get("user_text")
+    url = job.payload.get("url")
+    provenance: dict[str, Any] = {"tier": 3 if pasted is not None else 1}
+    if isinstance(url, str):
+        try:
+            target = normalize_url(url)
+        except InvalidUrl:
+            pass
+        else:
+            provenance.update(source_url=target.url, platform=target.platform)
+    if job.payload.get("author_handle"):
+        provenance["author_handle"] = job.payload["author_handle"]
+
+    try:
+        if pasted is None:
+            result = await run_extraction(job, deps)
+        else:
+            if job.user_id is None or not isinstance(pasted, str) or not pasted.strip():
+                raise SourceError("INVALID_JOB", "The import job is malformed.")
+            llm = await call_structurer(
+                deps.llm,
+                job.user_id,
+                platform=provenance.get("platform", "manual"),
+                title="",
+                caption="",
+                user_text=pasted,
+            )
+            if not llm.data["is_recipe"]:
+                raise SourceError("NOT_A_RECIPE", "This text does not look like a recipe.")
+            draft = await build_draft(llm.data, deps.matcher)
+            confidence = float(llm.data["confidence"])
+            result = {
+                **provenance,
+                "draft": draft.model_dump(mode="json"),
+                "extraction_confidence": confidence,
+                "model_used": MODEL_NAME,
+                "needs_tier2": False,
+                "needs_input": not draft.is_recipe_complete or confidence < REVIEW_CONFIDENCE,
+                "cached": False,
+            }
+    except SourceError as exc:
+        if exc.code not in PASTE_CODES and not (pasted is not None and exc.code == "NOT_A_RECIPE"):
+            raise
+        return AwaitingInput({**provenance, "needs_tier2": False, "needs_input": True}, str(exc))
+
+    if not result.get("cached") and (
+        result.get("needs_input")
+        or result.get("needs_tier2")
+        or result["extraction_confidence"] < REVIEW_CONFIDENCE
+    ):
+        return AwaitingInput(
+            {**result, "needs_input": True},
+            "MORE_TEXT_NEEDED: Paste recipe text or edit the draft to finish the import.",
+        )
+    return result
 
 
 async def run_extraction(job: Job, deps: ExtractionDeps) -> dict[str, Any]:

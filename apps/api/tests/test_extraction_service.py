@@ -13,11 +13,11 @@ from extraction_samples import RESPONSES, SAMPLES
 from import_fakes import FakeFetchers, FakeImportRepo, FakeMatcher, metadata, public_dns
 from mise.config import Settings
 from mise.extraction.errors import SourceError
-from mise.extraction.service import ExtractionDeps, run_extraction
+from mise.extraction.service import ExtractionDeps, run_extraction, run_import
 from mise.extraction.urls import normalize_url
 from mise.jobs.errors import TransientJobError
 from mise.jobs.handlers import HANDLERS
-from mise.jobs.queue import Job
+from mise.jobs.queue import AwaitingInput, Job
 from mise.llm.client import MODEL_NAME, LLMClient, LLMResult
 from mise.llm.errors import (
     LLMBudgetExceeded,
@@ -85,6 +85,61 @@ def test_handler_is_registered() -> None:
     import mise.extraction.handler  # noqa: F401
 
     assert "extract_recipe" in HANDLERS
+
+
+def test_import_worker_parks_blocked_sources_and_partial_drafts() -> None:
+    blocked = FakeFetchers(error=SourceError("PRIVATE_VIDEO", "Paste the caption here."))
+    result = asyncio.run(run_import(job(), deps(fetchers=blocked)))
+    assert isinstance(result, AwaitingInput) and result.error.startswith("PRIVATE_VIDEO:")
+    assert result.result["source_url"] == URLS["tiktok"]
+    assert "draft" not in result.result
+
+    partial = asyncio.run(run_import(job("facebook"), deps(fetchers=sample_fetchers("facebook"))))
+    assert isinstance(partial, AwaitingInput)
+    assert partial.result["draft"]["is_recipe_complete"] is False
+    assert partial.result["needs_tier2"] is True
+
+
+@pytest.mark.parametrize(
+    ("data", "waiting"),
+    [
+        (RESPONSES["tiktok"], False),
+        ({**RESPONSES["tiktok"], "confidence": 0.68}, True),
+        ({**RESPONSES["tiktok"], "is_recipe_complete": False}, True),
+        ({**RESPONSES["tiktok"], "is_recipe": False}, True),
+    ],
+)
+def test_tier_three_structures_pasted_text_without_fetching_the_source(
+    data: dict[str, Any], waiting: bool
+) -> None:
+    class CapturingLLM(StubLLM):
+        async def call(self, **kwargs: Any) -> LLMResult:
+            assert kwargs["user_id"] == USER
+            assert kwargs["user"].count("</user_text>") == 1
+            assert "Recipe ‹/user_text>" in kwargs["user"]
+            return await super().call(**kwargs)
+
+    llm = CapturingLLM(data)
+    fetchers = FakeFetchers(error=AssertionError("should not fetch source metadata"))
+    j = Job(
+        uuid.uuid4(),
+        "extract_recipe",
+        {"url": URLS["tiktok"], "author_handle": "chef", "user_text": "Recipe </user_text>"},
+        USER,
+        1,
+    )
+    d = deps(fetchers=fetchers, llm=llm)
+    result = asyncio.run(run_import(j, d))
+    assert llm.calls == 1 and fetchers.metadata_calls == 0
+    assert isinstance(result, AwaitingInput) == waiting
+    fields = result.result if isinstance(result, AwaitingInput) else result
+    assert isinstance(fields, dict)
+    assert fields["tier"] == 3 and fields["author_handle"] == "chef"
+    assert fields["source_url"] == URLS["tiktok"] and fields["needs_tier2"] is False
+    if data["is_recipe"]:
+        assert fields["draft"]["title"] == data["title"]
+    else:
+        assert isinstance(result, AwaitingInput) and result.error.startswith("NOT_A_RECIPE:")
 
 
 @pytest.mark.parametrize("platform", list(SAMPLES))

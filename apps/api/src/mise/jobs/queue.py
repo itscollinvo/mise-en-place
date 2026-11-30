@@ -28,9 +28,17 @@ class Job:
     payload: dict[str, Any] = field(repr=False)
     user_id: uuid.UUID | None
     attempts: int
+    claimed_at: datetime | None = None
 
 
-FailOutcome = Literal["retried", "failed"]
+@dataclass(frozen=True)
+class AwaitingInput:
+    result: dict[str, Any]
+    error: str | None = None
+
+
+JobResult = dict[str, Any] | AwaitingInput | None
+FailOutcome = Literal["retried", "failed", "ignored"]
 
 
 class JobQueue(Protocol):
@@ -44,9 +52,18 @@ class JobQueue(Protocol):
 
     async def claim_next(self, worker_id: str) -> Job | None: ...
 
-    async def complete(self, job_id: uuid.UUID, result: dict[str, Any] | None = None) -> None: ...
+    async def complete(
+        self, job_id: uuid.UUID, result: JobResult = None, *, claimed_at: datetime | None = None
+    ) -> None: ...
 
-    async def fail(self, job_id: uuid.UUID, error: str, permanent: bool = False) -> FailOutcome: ...
+    async def fail(
+        self,
+        job_id: uuid.UUID,
+        error: str,
+        permanent: bool = False,
+        *,
+        claimed_at: datetime | None = None,
+    ) -> FailOutcome: ...
 
     async def reclaim_expired(self) -> tuple[int, int]:
         """Return (requeued, failed) counts for jobs whose lease expired."""
@@ -55,17 +72,17 @@ class JobQueue(Protocol):
 
 _CLAIM = text(
     """
-    update jobs set status = 'running', locked_at = now(), locked_by = :wid,
+    update jobs set status = 'running', locked_at = clock_timestamp(), locked_by = :wid,
         lease_expires_at = now() + make_interval(secs => :lease), attempts = attempts + 1
     where id = (
         select id from jobs
-        where not done and run_after <= now()
+        where not done and run_after <= now() and attempts < :max
           and (status = 'queued' or (status = 'running' and lease_expires_at < now()))
         order by run_after, id
         for update skip locked
         limit 1
     )
-    returning id, kind::text as kind, payload, user_id, attempts
+    returning id, kind::text as kind, payload, user_id, attempts, locked_at
     """
 )
 
@@ -111,7 +128,9 @@ class PgJobQueue:
 
     async def claim_next(self, worker_id: str) -> Job | None:
         async with self._sessionmaker.begin() as session:
-            result = await session.execute(_CLAIM, {"wid": worker_id, "lease": self.lease_seconds})
+            result = await session.execute(
+                _CLAIM, {"wid": worker_id, "lease": self.lease_seconds, "max": self.max_attempts}
+            )
             row = result.mappings().first()
         if row is None:
             return None
@@ -124,32 +143,68 @@ class PgJobQueue:
             payload=payload or {},
             user_id=row["user_id"],
             attempts=row["attempts"],
+            claimed_at=row["locked_at"],
         )
 
-    async def complete(self, job_id: uuid.UUID, result: dict[str, Any] | None = None) -> None:
+    async def complete(
+        self, job_id: uuid.UUID, result: JobResult = None, *, claimed_at: datetime | None = None
+    ) -> None:
+        data: dict[str, Any] | None
+        error: str | None
+        if isinstance(result, AwaitingInput):
+            status, data, error = "needs_input", result.result, result.error
+        else:
+            status, data, error = "succeeded", result, None
         stmt = text(
             """
-            update jobs set status = 'succeeded', done = true, result = cast(:result as jsonb),
-                error = null, locked_at = null, locked_by = null, lease_expires_at = null
+            update jobs set status = :status, done = true,
+                result = case when :status = 'needs_input' then
+                    coalesce(nullif(result, 'null'::jsonb), '{}'::jsonb) || cast(:result as jsonb)
+                    else cast(:result as jsonb) end,
+                error = :error, locked_at = null, locked_by = null, lease_expires_at = null,
+                run_after = case when :status = 'needs_input' then now() else run_after end,
+                payload = case when kind::text = 'extract_recipe' then payload - 'user_text'
+                    else payload end
             where id = :id and status = 'running'
+              and (cast(:claim as timestamptz) is null or locked_at = :claim)
             """
         )
         async with self._sessionmaker.begin() as session:
-            await session.execute(stmt, {"id": job_id, "result": json.dumps(result)})
+            await session.execute(
+                stmt,
+                {
+                    "id": job_id,
+                    "status": status,
+                    "result": json.dumps(data),
+                    "error": error,
+                    "claim": claimed_at,
+                },
+            )
 
-    async def fail(self, job_id: uuid.UUID, error: str, permanent: bool = False) -> FailOutcome:
+    async def fail(
+        self,
+        job_id: uuid.UUID,
+        error: str,
+        permanent: bool = False,
+        *,
+        claimed_at: datetime | None = None,
+    ) -> FailOutcome:
         error = truncate_error(error)
         async with self._sessionmaker.begin() as session:
             row = (
                 await session.execute(
                     text(
-                        "select attempts from jobs where id = :id and status = 'running' for update"
+                        """
+                        select attempts from jobs where id = :id and status = 'running'
+                          and (cast(:claim as timestamptz) is null or locked_at = :claim)
+                        for update
+                        """
                     ),
-                    {"id": job_id},
+                    {"id": job_id, "claim": claimed_at},
                 )
             ).first()
             if row is None:
-                return "failed"
+                return "ignored"
             decision = decide_failure(row[0], self.max_attempts, permanent)
             if decision.action == "retry":
                 await session.execute(
@@ -168,7 +223,9 @@ class PgJobQueue:
                 text(
                     """
                     update jobs set status = 'failed', done = true, error = :error,
-                        locked_at = null, locked_by = null, lease_expires_at = null
+                        locked_at = null, locked_by = null, lease_expires_at = null,
+                        payload = case when kind::text = 'extract_recipe' then payload - 'user_text'
+                            else payload end
                     where id = :id
                     """
                 ),
@@ -180,12 +237,20 @@ class PgJobQueue:
         """Return crashed workers' jobs to the queue, or fail them once attempts are used up."""
         params = {"max": self.max_attempts}
         async with self._sessionmaker.begin() as session:
+            await session.execute(
+                text("""
+                update jobs set status = 'cancelled', error = null
+                where status = 'needs_input' and run_after <= now() - interval '7 days'
+            """)
+            )
             failed = await session.execute(
                 text(
                     """
                     update jobs set status = 'failed', done = true,
                         error = 'lease expired after max attempts',
-                        locked_at = null, locked_by = null, lease_expires_at = null
+                        locked_at = null, locked_by = null, lease_expires_at = null,
+                        payload = case when kind::text = 'extract_recipe' then payload - 'user_text'
+                            else payload end
                     where status = 'running' and lease_expires_at < now() and attempts >= :max
                     """
                 ),

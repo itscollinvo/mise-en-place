@@ -6,7 +6,7 @@ that was first matched on `(id, user_id)`.
 """
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Annotated, Any, Protocol
 
 from fastapi import Depends
@@ -20,16 +20,28 @@ from mise.recipes.cursor import Cursor
 from mise.schemas.recipes import (
     IngredientIn,
     IngredientOut,
+    Platform,
     RecipeCreate,
     RecipeOut,
     RecipePatch,
     RecipeSummary,
+    SourceType,
     StepOut,
 )
 
 
 class RecipeInUse(Exception):
     """The recipe is referenced by a meal plan and cannot be deleted."""
+
+
+@dataclass(frozen=True)
+class RecipeSource:
+    source_type: SourceType = "manual"
+    source_url: str | None = None
+    source_url_hash: str | None = None
+    platform: Platform | None = None
+    author_handle: str | None = None
+    extraction_confidence: float | None = None
 
 
 @dataclass(frozen=True)
@@ -110,10 +122,15 @@ class SqlRecipeRepo:
         return await self._load(recipe) if recipe else None
 
     async def create(
-        self, user_id: uuid.UUID, data: RecipeCreate, ingredients: list[ResolvedIngredient]
+        self,
+        user_id: uuid.UUID,
+        data: RecipeCreate,
+        ingredients: list[ResolvedIngredient],
+        *,
+        source: RecipeSource = RecipeSource(),
     ) -> RecipeOut:
         values = data.model_dump(exclude={"ingredients", "steps"})
-        recipe = Recipe(user_id=user_id, source_type="manual", **values)
+        recipe = Recipe(user_id=user_id, **asdict(source), **values)
         self._session.add(recipe)
         await self._session.flush()
         await self._insert_children(recipe.id, ingredients, [s.model_dump() for s in data.steps])
