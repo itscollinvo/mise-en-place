@@ -1,0 +1,10 @@
+{
+  "response": {
+    "is_recipe": false,
+    "title": ""
+  },
+  "usage": {
+    "input_tokens": 41,
+    "output_tokens": 9
+  }
+}

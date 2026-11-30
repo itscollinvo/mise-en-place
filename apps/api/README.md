@@ -37,8 +37,11 @@ PR. The `codegen` CI job fails if the committed client is stale. Only
 | `SUPABASE_URL` | yes (for auth) | Project URL; used to locate the JWKS |
 | `SUPABASE_JWT_AUDIENCE` | no | Default `authenticated` |
 | `DATABASE_URL` | for DB routes | Postgres connection string (service role). `postgresql://` is rewritten to `postgresql+asyncpg://`. Without it, DB routes return 503 |
-| `LLM_BASE_URL` | no | Internal LLM server address |
-| `LLM_MODE` | no | `fixture` or `live` (default `live`) |
+| `LLM_BASE_URL` | for live LLM | llama-server address, e.g. `http://127.0.0.1:8080` |
+| `LLM_MODE` | no | `fixture` or `live` (default `live`; the test suite sets `fixture`) |
+| `LLM_DAILY_TOKEN_CAP_PER_USER` | no | Input + output tokens per user per UTC day. Default `200000` |
+| `LLM_TIMEOUT_SECONDS` | no | Per-call timeout. Default `90` |
+| `LLM_RECORD_FIXTURES` | no | `1` in live mode writes each answer to `tests/fixtures/llm/` |
 
 Logs are JSON; the keys `allergies`, `diet`, `dislikes` and any key containing `token` or `secret`
 are redacted.
@@ -106,3 +109,41 @@ Integration note: tests use an in-memory fake repo and need no database. To chec
 run `supabase start`, apply the migrations, set `DATABASE_URL` to the local connection string, start
 the API, and call `PUT` then `GET /v1/profile` with a token for a user that exists in `auth.users`
 (`profiles.id` references it).
+
+## LLM client
+
+`mise.llm.client.LLMClient` is the only path to the model (SSD section 9). It posts to
+`{LLM_BASE_URL}/v1/chat/completions` with `response_format: {"type": "json_schema", ...}`, a fixed
+system prompt first (for the server's KV cache), `cache_prompt: true`, and a caller-set
+`max_tokens`. It validates the answer against the schema (`LLMSchemaError` on mismatch) and returns
+the parsed object plus input/output token counts. Prompts and answers are never logged, only the
+call name and token counts.
+
+Errors (`mise.llm.errors`): `LLMBudgetExceeded` (daily cap reached, model not called),
+`LLMSchemaError`, `LLMTimeout`, `LLMUnavailable`, `LLMFixtureMissing`.
+
+- **Budget:** before each live call the day's `llm_input_tokens + llm_output_tokens` in
+  `usage_counters` must be below the cap; afterwards the call's tokens are added (upsert on
+  `user_id, day`). Failed schema checks still count, since the tokens were spent.
+- **One call at a time:** an `asyncio.Semaphore(1)` per client, matching `--parallel 1` on the
+  server. Share one client per process.
+- **Fixture mode** (`LLM_MODE=fixture`): no network and no database. The request payload is hashed
+  and the answer is read from `tests/fixtures/llm/<call name>.<first 16 hex of sha256>.json`
+  (`{"response": {...}, "usage": {"input_tokens": n, "output_tokens": n}}`). A missing file raises
+  `LLMFixtureMissing` naming the expected path. To record one, start llama-server, run the call with
+  `LLM_MODE=live LLM_RECORD_FIXTURES=1`, and commit the new file. Any change to the prompt or
+  schema changes the hash and needs a re-record. Never record fixtures from real users' data.
+
+### Run the model server
+
+```bash
+llama-server -m models/qwen2.5-3b-instruct-q4_k_m.gguf --port 8080 --parallel 1
+export LLM_BASE_URL=http://127.0.0.1:8080
+```
+
+Checked against the llama.cpp server README: `-m`, `--port`, `--parallel/-np`, `--jinja` (already
+the default, so optional), `cache_prompt` (request field, default true) and schema output via
+`response_format` with `type: json_schema` need no extra flag. The usage fields are
+`prompt_tokens` and `completion_tokens`. Not verified: running a live server (none here), and
+flags such as `-c` or `--cache-reuse`, which are tuning options. The `models/` directory is
+gitignored; download the GGUF yourself.
