@@ -1,0 +1,75 @@
+{
+  "response": {
+    "is_recipe": true,
+    "is_recipe_complete": true,
+    "confidence": 0.9,
+    "missing": [],
+    "servings": 2,
+    "cook_minutes": 10,
+    "cuisine": "italian",
+    "flavor_tags": [
+      "garlicky",
+      "savory"
+    ],
+    "texture_tags": [
+      "silky"
+    ],
+    "yields_leftovers": false,
+    "leftover_servings": null,
+    "leftover_base_tag": null,
+    "consumes_leftover_tag": null,
+    "title": "Garlic Butter Noodles",
+    "ingredients": [
+      {
+        "raw_text": "8 oz spaghetti",
+        "name": "spaghetti",
+        "qty": 8,
+        "unit": "oz",
+        "prep_note": null,
+        "optional": false
+      },
+      {
+        "raw_text": "4 tbsp butter",
+        "name": "butter",
+        "qty": 4,
+        "unit": "tbsp",
+        "prep_note": null,
+        "optional": false
+      },
+      {
+        "raw_text": "4 cloves garlic, minced",
+        "name": "garlic",
+        "qty": 4,
+        "unit": "clove",
+        "prep_note": "minced",
+        "optional": false
+      },
+      {
+        "raw_text": "1/2 cup parmesan",
+        "name": "parmesan",
+        "qty": 0.5,
+        "unit": "cup",
+        "prep_note": null,
+        "optional": false
+      }
+    ],
+    "steps": [
+      {
+        "text": "Boil the noodles.",
+        "timer_seconds": 600
+      },
+      {
+        "text": "Melt the butter with the garlic.",
+        "timer_seconds": null
+      },
+      {
+        "text": "Toss with parmesan.",
+        "timer_seconds": null
+      }
+    ]
+  },
+  "usage": {
+    "input_tokens": 74,
+    "output_tokens": 300
+  }
+}

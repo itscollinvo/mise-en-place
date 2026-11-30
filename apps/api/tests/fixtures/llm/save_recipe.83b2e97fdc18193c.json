@@ -1,0 +1,48 @@
+{
+  "response": {
+    "is_recipe": true,
+    "is_recipe_complete": false,
+    "confidence": 0.5,
+    "missing": [
+      "method details"
+    ],
+    "servings": 2,
+    "cook_minutes": 15,
+    "cuisine": "american",
+    "flavor_tags": [],
+    "texture_tags": [],
+    "yields_leftovers": false,
+    "leftover_servings": null,
+    "leftover_base_tag": null,
+    "consumes_leftover_tag": null,
+    "title": "Banana Pancakes",
+    "ingredients": [
+      {
+        "raw_text": "2 ripe bananas",
+        "name": "banana",
+        "qty": 2,
+        "unit": null,
+        "prep_note": null,
+        "optional": false
+      },
+      {
+        "raw_text": "2 eggs",
+        "name": "egg",
+        "qty": 2,
+        "unit": null,
+        "prep_note": null,
+        "optional": false
+      }
+    ],
+    "steps": [
+      {
+        "text": "Mash, mix and fry.",
+        "timer_seconds": null
+      }
+    ]
+  },
+  "usage": {
+    "input_tokens": 43,
+    "output_tokens": 300
+  }
+}

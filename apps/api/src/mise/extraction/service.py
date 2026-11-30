@@ -1,0 +1,195 @@
+"""Tier 1 extraction flow (SSD 4.1 to 4.3): cache, metadata, captions, structuring, canonicalize.
+
+The flow depends only on the ports in `ExtractionDeps`, so tests run it with fakes. Nothing here
+logs captions, transcripts or model output; logs carry counts and error types only.
+"""
+
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from mise.db.imports import ImportRepo
+from mise.extraction import heuristic
+from mise.extraction.errors import SourceError
+from mise.extraction.structurer import structure_recipe
+from mise.extraction.urls import (
+    InvalidUrl,
+    NormalizedUrl,
+    Resolver,
+    ensure_public_host,
+    normalize_url,
+    system_resolver,
+    youtube_video_id,
+)
+from mise.extraction.ytdlp import VideoMetadata
+from mise.jobs.errors import PermanentJobError, TransientJobError
+from mise.jobs.queue import Job
+from mise.llm.client import MODEL_NAME, LLMClient
+from mise.llm.errors import (
+    LLMBudgetExceeded,
+    LLMError,
+    LLMSchemaError,
+    LLMTimeout,
+    LLMUnavailable,
+)
+from mise.log import get_logger
+from mise.recipes.canonicalize import Canonicalizer, IngredientMatcher
+from mise.schemas.imports import MODEL_CACHE, DraftIngredient, DraftStep, RecipeDraft
+
+log = get_logger("mise.extraction")
+
+CACHE_DAYS = 90
+LOW_CONFIDENCE = 0.6  # SSD 4.3: below this the user should review or paste text
+SUPPORTED_PLATFORMS = ("tiktok", "instagram", "facebook", "youtube")
+UNSUPPORTED_MESSAGE = "Only TikTok, Instagram, Facebook and YouTube video links can be imported."
+
+MetadataFetcher = Callable[[str], Awaitable[VideoMetadata]]
+TranscriptFetcher = Callable[[str], Awaitable[str | None]]
+
+
+@dataclass
+class ExtractionDeps:
+    repo: ImportRepo
+    matcher: IngredientMatcher
+    llm: LLMClient
+    fetch_metadata: MetadataFetcher
+    fetch_transcript: TranscriptFetcher
+    resolver: Resolver = system_resolver
+    now: Callable[[], datetime] = lambda: datetime.now(UTC)  # noqa: E731
+
+
+def cache_cutoff(now: datetime) -> datetime:
+    return now - timedelta(days=CACHE_DAYS)
+
+
+async def validate_import_url(raw: str, resolver: Resolver = system_resolver) -> NormalizedUrl:
+    """Normalize and SSRF-check an import URL. Raises InvalidUrl."""
+    normalized = normalize_url(raw)
+    if normalized.platform not in SUPPORTED_PLATFORMS:
+        raise InvalidUrl("unsupported_url", UNSUPPORTED_MESSAGE)
+    await ensure_public_host(normalized.host, resolver)
+    return normalized
+
+
+def copy_for_user(cached: dict[str, Any]) -> dict[str, Any]:
+    """A cached result re-labelled as a free copy: no model, no cost."""
+    return {**cached, "model_used": MODEL_CACHE, "cached": True}
+
+
+def compose_text(meta: VideoMetadata) -> str:
+    """The tier-1 text for the heuristic: caption plus chapter titles."""
+    parts = [meta.description]
+    if meta.chapters:
+        parts.append("Chapters:\n" + "\n".join(c.title for c in meta.chapters))
+    return "\n\n".join(p for p in parts if p)
+
+
+async def build_draft(data: dict[str, Any], matcher: IngredientMatcher) -> RecipeDraft:
+    """Schema-validated model output to a draft, every ingredient line canonicalized."""
+    items = data["ingredients"]
+    names = [(i["name"] or i["raw_text"]) for i in items]
+    matches = await Canonicalizer(matcher).canonicalize(names)
+    ingredients = [
+        DraftIngredient(
+            raw_text=i["raw_text"],
+            name=i["name"],
+            qty=i["qty"],
+            unit=i["unit"],
+            prep_note=i["prep_note"],
+            optional=i["optional"],
+            ingredient_id=m.ingredient_id,
+            match_status="matched" if m.ingredient_id else "unmatched",
+        )
+        for i, m in zip(items, matches, strict=True)
+    ]
+    return RecipeDraft(
+        title=data["title"],
+        servings=data["servings"],
+        cook_minutes=data["cook_minutes"],
+        cuisine=data["cuisine"],
+        flavor_tags=data["flavor_tags"],
+        texture_tags=data["texture_tags"],
+        yields_leftovers=data["yields_leftovers"],
+        leftover_servings=data["leftover_servings"],
+        leftover_base_tag=data["leftover_base_tag"],
+        consumes_leftover_tag=data["consumes_leftover_tag"],
+        is_recipe_complete=data["is_recipe_complete"],
+        missing=data["missing"],
+        ingredients=ingredients,
+        steps=[DraftStep(text=s["text"], timer_seconds=s["timer_seconds"]) for s in data["steps"]],
+    )
+
+
+async def run_extraction(job: Job, deps: ExtractionDeps) -> dict[str, Any]:
+    """Run tier 1 for one job and return the result to store on the job row."""
+    raw_url = job.payload.get("url")
+    if job.user_id is None or not isinstance(raw_url, str):
+        raise SourceError("INVALID_JOB", "The import job is malformed.")
+    try:
+        # Re-checked here (not only at the endpoint): DNS can change between enqueue and run.
+        target = await validate_import_url(raw_url, deps.resolver)
+    except InvalidUrl as exc:
+        code = "UNSUPPORTED_URL"
+        raise SourceError(code, str(exc)) from None
+
+    cached = await deps.repo.find_cached_result(target.url_hash, cache_cutoff(deps.now()))
+    if cached is not None:
+        log.info("extract_cache_hit", platform=target.platform)
+        return copy_for_user(cached)
+
+    meta = await deps.fetch_metadata(target.url)
+    video_id = youtube_video_id(target.url) if target.platform == "youtube" else None
+    transcript = await deps.fetch_transcript(video_id) if video_id else None
+
+    caption = compose_text(meta)
+    if not (meta.title or caption or transcript):
+        raise SourceError("NO_TEXT", "This video has no caption to read. Paste the recipe text.")
+    sufficient = heuristic.text_is_sufficient("\n".join(t for t in (caption, transcript) if t))
+
+    try:
+        llm = await structure_recipe(
+            deps.llm,
+            job.user_id,
+            platform=target.platform,
+            title=meta.title,
+            caption=caption,
+            transcript=transcript,
+        )
+    except (LLMUnavailable, LLMTimeout):
+        raise TransientJobError("model server unavailable or timed out") from None
+    except LLMBudgetExceeded:
+        raise SourceError(
+            "LLM_BUDGET_EXCEEDED", "Daily AI limit reached. Paste the recipe text instead."
+        ) from None
+    except LLMSchemaError:
+        raise SourceError("STRUCTURING_FAILED", "Could not structure this recipe.") from None
+    except LLMError:
+        raise PermanentJobError("STRUCTURING_FAILED: Could not structure this recipe.") from None
+
+    data = llm.data
+    if not data["is_recipe"]:
+        raise SourceError("NOT_A_RECIPE", "This video does not look like a recipe.")
+    draft = await build_draft(data, deps.matcher)
+    confidence = float(data["confidence"])
+    log.info(
+        "extract_structured",
+        platform=target.platform,
+        ingredient_count=len(draft.ingredients),
+        unmatched_count=sum(1 for i in draft.ingredients if i.match_status == "unmatched"),
+        confidence=round(confidence, 2),
+        text_sufficient=sufficient,
+        has_transcript=transcript is not None,
+    )
+    return {
+        "tier": 1,
+        "platform": target.platform,
+        "source_url": target.url,
+        "author_handle": meta.uploader,
+        "draft": draft.model_dump(mode="json"),
+        "extraction_confidence": confidence,
+        "model_used": MODEL_NAME,
+        "needs_tier2": (not sufficient) or (not draft.is_recipe_complete),
+        "needs_input": confidence < LOW_CONFIDENCE,
+        "cached": False,
+    }

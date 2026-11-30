@@ -85,6 +85,112 @@
         "title": "CuisinePrefs",
         "type": "object"
       },
+      "DraftIngredient": {
+        "properties": {
+          "ingredient_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ingredient Id"
+          },
+          "match_status": {
+            "enum": [
+              "matched",
+              "unmatched"
+            ],
+            "title": "Match Status",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "optional": {
+            "title": "Optional",
+            "type": "boolean"
+          },
+          "prep_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prep Note"
+          },
+          "qty": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Qty"
+          },
+          "raw_text": {
+            "title": "Raw Text",
+            "type": "string"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          }
+        },
+        "required": [
+          "raw_text",
+          "name",
+          "qty",
+          "unit",
+          "prep_note",
+          "optional",
+          "ingredient_id",
+          "match_status"
+        ],
+        "title": "DraftIngredient",
+        "type": "object"
+      },
+      "DraftStep": {
+        "properties": {
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "timer_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timer Seconds"
+          }
+        },
+        "required": [
+          "text",
+          "timer_seconds"
+        ],
+        "title": "DraftStep",
+        "type": "object"
+      },
       "ExcludedCounts": {
         "properties": {
           "allergen": {
@@ -147,6 +253,52 @@
           "status"
         ],
         "title": "Health",
+        "type": "object"
+      },
+      "ImportAccepted": {
+        "description": "202 for a queued job; 200 with status 'succeeded' when a cached draft was copied.",
+        "properties": {
+          "cached": {
+            "default": false,
+            "title": "Cached",
+            "type": "boolean"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "status"
+        ],
+        "title": "ImportAccepted",
+        "type": "object"
+      },
+      "ImportRequest": {
+        "properties": {
+          "url": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "title": "ImportRequest",
         "type": "object"
       },
       "IngredientIn": {
@@ -333,6 +485,151 @@
           "match_status"
         ],
         "title": "IngredientOut",
+        "type": "object"
+      },
+      "JobOut": {
+        "properties": {
+          "author_handle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author Handle"
+          },
+          "cached": {
+            "default": false,
+            "title": "Cached",
+            "type": "boolean"
+          },
+          "draft": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecipeDraft"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "extraction_confidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extraction Confidence"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "model_used": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Used"
+          },
+          "needs_input": {
+            "default": false,
+            "title": "Needs Input",
+            "type": "boolean"
+          },
+          "needs_tier2": {
+            "default": false,
+            "title": "Needs Tier2",
+            "type": "boolean"
+          },
+          "platform": {
+            "anyOf": [
+              {
+                "enum": [
+                  "tiktok",
+                  "instagram",
+                  "facebook",
+                  "youtube"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Platform"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "tier": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Extraction tier that produced the draft",
+            "title": "Tier"
+          }
+        },
+        "required": [
+          "job_id",
+          "status"
+        ],
+        "title": "JobOut",
         "type": "object"
       },
       "Me": {
@@ -981,6 +1278,141 @@
           "steps"
         ],
         "title": "RecipeCreate",
+        "type": "object"
+      },
+      "RecipeDraft": {
+        "properties": {
+          "consumes_leftover_tag": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Consumes Leftover Tag"
+          },
+          "cook_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cook Minutes"
+          },
+          "cuisine": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cuisine"
+          },
+          "flavor_tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Flavor Tags",
+            "type": "array"
+          },
+          "ingredients": {
+            "items": {
+              "$ref": "#/components/schemas/DraftIngredient"
+            },
+            "title": "Ingredients",
+            "type": "array"
+          },
+          "is_recipe_complete": {
+            "title": "Is Recipe Complete",
+            "type": "boolean"
+          },
+          "leftover_base_tag": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leftover Base Tag"
+          },
+          "leftover_servings": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leftover Servings"
+          },
+          "missing": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "servings": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Servings"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/DraftStep"
+            },
+            "title": "Steps",
+            "type": "array"
+          },
+          "texture_tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Texture Tags",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "yields_leftovers": {
+            "title": "Yields Leftovers",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "title",
+          "servings",
+          "cook_minutes",
+          "cuisine",
+          "flavor_tags",
+          "texture_tags",
+          "yields_leftovers",
+          "leftover_servings",
+          "leftover_base_tag",
+          "consumes_leftover_tag",
+          "is_recipe_complete",
+          "missing",
+          "ingredients",
+          "steps"
+        ],
+        "title": "RecipeDraft",
         "type": "object"
       },
       "RecipeList": {
@@ -1684,6 +2116,54 @@
         "summary": "Health"
       }
     },
+    "/v1/jobs/{job_id}": {
+      "get": {
+        "operationId": "getJob",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Job",
+        "tags": [
+          "imports"
+        ]
+      }
+    },
     "/v1/me": {
       "get": {
         "operationId": "getMe",
@@ -2127,6 +2607,62 @@
         "summary": "Create Recipe",
         "tags": [
           "recipes"
+        ]
+      }
+    },
+    "/v1/recipes/import": {
+      "post": {
+        "operationId": "importRecipe",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportAccepted"
+                }
+              }
+            },
+            "description": "Cache hit: a copied draft"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportAccepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Import Recipe",
+        "tags": [
+          "imports"
         ]
       }
     },

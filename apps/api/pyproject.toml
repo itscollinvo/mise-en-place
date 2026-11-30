@@ -13,6 +13,8 @@ dependencies = [
   "sqlalchemy[asyncio]>=2.0",
   "structlog>=24",
   "uvicorn[standard]>=0.30",
+  "youtube-transcript-api==1.2.5",
+  "yt-dlp==2026.10.26",
 ]
 
 [dependency-groups]
@@ -44,7 +46,7 @@ python_version = "3.12"
 files = ["src"]
 
 [[tool.mypy.overrides]]
-module = ["asyncpg", "asyncpg.*"]
+module = ["asyncpg", "asyncpg.*", "yt_dlp", "yt_dlp.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

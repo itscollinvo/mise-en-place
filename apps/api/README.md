@@ -42,6 +42,7 @@ PR. The `codegen` CI job fails if the committed client is stale. Only
 | `LLM_DAILY_TOKEN_CAP_PER_USER` | no | Input + output tokens per user per UTC day. Default `200000` |
 | `LLM_TIMEOUT_SECONDS` | no | Per-call timeout. Default `90` |
 | `LLM_RECORD_FIXTURES` | no | `1` in live mode writes each answer to `tests/fixtures/llm/` |
+| `IMPORTS_PER_DAY` | no | Recipe imports per user per UTC day. Default `15` |
 
 Logs are JSON; the keys `allergies`, `diet`, `dislikes` and any key containing `token` or `secret`
 are redacted.
@@ -149,13 +150,92 @@ slaughter, or meat-dairy mixing; gluten_free only knows `wheat`; tofu, tempeh, a
 under `meat_seafood` in the catalog, so a name allow-list exempts them. AI fill (pool under 12
 recipes or fewer than 4 cuisines) is a later issue.
 
+## Import endpoints (tier 1 video extraction)
+
+Paste a TikTok, Instagram, Facebook or YouTube link; the worker reads public metadata and
+captions and structures them into a **draft** recipe (SSD 4). A draft is not a saved recipe: the
+confirm step is a later issue. Both endpoints need a bearer token.
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/v1/recipes/import` | Body `{"url"}`. `202 {job_id, status:"queued", cached:false}`, or `200 {job_id, status:"succeeded", cached:true}` on a cache hit. `400` for a bad or private URL, `429 rate_limited` past the daily limit |
+| GET | `/v1/jobs/{id}` | Owner only (`404` for anyone else). Returns `status`, and once `succeeded` the `draft`, `extraction_confidence`, `model_used`, `needs_tier2`, `needs_input`; once `failed`, `error_code` and `error` |
+
+Rules:
+
+- **URL checks** (`mise/extraction/urls.py`): only `http`/`https`, no credentials, no custom port.
+  The URL is normalized (lowercase host, `m.`/`www.` folded to one host, tracking params such as
+  `utm_*`, `igsh`, `si`, `fbclid` and the fragment dropped; `youtu.be` and `/shorts/` rewritten to
+  the watch URL) and `sha256` of the result is the cache key. Short-link hosts (`vm.tiktok.com`,
+  `fb.watch`) are not expanded; yt-dlp follows them. Blog or other non-video URLs are rejected with
+  `unsupported_url` for now.
+- **SSRF:** the host is resolved and every address must be globally routable. Private, loopback,
+  link-local, CGNAT, multicast and reserved ranges, IP literals in those ranges, `localhost` and
+  `.local`/`.internal` names are rejected. The check runs again in the worker, since DNS can change
+  after the request. Error codes: `unsupported_scheme`, `invalid_url`, `blocked_host`,
+  `unresolvable_host`, `unsupported_url`.
+- **Daily limit:** `IMPORTS_PER_DAY` (default 15) per user per UTC day, counted in
+  `usage_counters.imports` before the job is enqueued (and refunded if enqueueing fails). A cache
+  hit does not count. A user needs a profile row first (created by `GET /v1/me`).
+- **Cache:** a succeeded draft for the same URL hash from any user in the last 90 days is copied
+  into a new, already-succeeded job for the caller (`model_used: "cache"`, `cached: true`), at zero
+  model cost. Copies are never used as a cache source themselves, so the 90 days do not extend.
+
+Job lifecycle for `extract_recipe` (handler in `mise/extraction/handler.py`, registered when
+`mise.worker` starts; payload `{"url", "url_hash"}`):
+
+1. `queued` -> `running` (the normal queue rules below apply).
+2. Re-validate the URL and look up the cache again (another user may have finished it meanwhile).
+3. yt-dlp metadata (`skip_download`, `no_playlist`, no cookies or login, 20 s, videos over 60 min
+   rejected). Only title, caption, uploader, duration and chapters are kept.
+4. YouTube only: English captions from `youtube-transcript-api` (manual first, then auto, 10 s). A
+   missing transcript is not an error.
+5. Thin-text rule (`mise/extraction/heuristic.py`): the text passes with at least 3 lines holding a
+   quantity plus a unit, or an "Ingredients" header. The structuring call runs either way; a
+   failing text only sets `needs_tier2` in the result.
+6. One structuring call (`mise/extraction/structurer.py`, call name `save_recipe`, `max_tokens` 900,
+   caption and transcript each cut to 6000 characters, wrapped in `<caption>`/`<transcript>`
+   delimiters as untrusted data, tag-like text inside them neutralized). The answer is validated
+   against the schema by the LLM client.
+7. Each ingredient `name` goes through `mise.recipes.canonicalize`: matched lines carry
+   `ingredient_id`, the rest stay `unmatched` with `raw_text`.
+8. The job ends `succeeded` with `result = {tier, platform, source_url, author_handle, draft,
+   extraction_confidence, model_used, needs_tier2, needs_input, cached}`. `needs_tier2` is true when
+   the text was thin or the recipe incomplete (tier 2 is a later issue); `needs_input` is true when
+   confidence is below 0.6.
+
+Errors: network, 429, 5xx, a timeout, or an unreachable model raise `TransientJobError` (retried
+with backoff). Private, removed, login-gated, unsupported, too-long or non-recipe videos fail at
+once with `error_code` `PRIVATE_VIDEO`, `UNSUPPORTED_URL`, `TOO_LONG`, `NO_TEXT`, `NOT_A_RECIPE`,
+`STRUCTURING_FAILED` or `LLM_BUDGET_EXCEEDED`; any other failure reads `EXTRACTION_FAILED`.
+Instagram often blocks anonymous access, which shows up as `PRIVATE_VIDEO` ("Paste the caption
+instead"). Captions, titles, drafts and URLs are never logged (counts and error types only).
+
+### Re-record the extraction fixtures
+
+The structuring call is tested with `tests/fixtures/llm/save_recipe.<hash>.json` for four sample
+captions (one per platform, in `tests/extraction_samples.py`). The checked-in files were written by
+hand to match the current request, not recorded from a model. The hash covers the system prompt,
+schema and message layout, so changing `mise/extraction/structurer.py` needs new fixtures. Delete
+the old `save_recipe.*.json` files, then either record real answers against a local llama-server:
+
+```bash
+cd apps/api
+LLM_MODE=live LLM_RECORD_FIXTURES=1 LLM_BASE_URL=http://127.0.0.1:8080 \
+  uv run python tests/record_extraction_fixtures.py
+```
+
+or write the hand-made answers with
+`uv run python tests/record_extraction_fixtures.py --handwritten`. Commit the new files and re-run
+`uv run pytest`.
+
 ## Job queue and worker
 
 Background work runs through the Postgres `jobs` table (SSD 1.2, 4.5). There is no HTTP endpoint
-for jobs yet; code enqueues with `PgJobQueue.enqueue(kind, payload, user_id, run_after)` from
-`mise/jobs/queue.py`. Handlers are registered by kind in `mise/jobs/handlers.py` (only `noop` today).
+for generic jobs; code enqueues with `PgJobQueue.enqueue(kind, payload, user_id, run_after)` from
+`mise/jobs/queue.py`. Handlers are registered by kind in `mise/jobs/handlers.py` (`noop` and `extract_recipe`).
 
-Run the worker (needs `DATABASE_URL`, migrations through `0003_jobs_notify.sql` applied):
+Run the worker (needs `DATABASE_URL`, migrations through `0004_job_kind_extract.sql` applied):
 
 ```bash
 cd apps/api

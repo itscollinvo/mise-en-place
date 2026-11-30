@@ -21,6 +21,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/jobs/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Job */
+        get: operations["getJob"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me": {
         parameters: {
             query?: never;
@@ -126,6 +143,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/recipes/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import Recipe */
+        post: operations["importRecipe"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/recipes/{recipe_id}": {
         parameters: {
             query?: never;
@@ -156,6 +190,35 @@ export interface components {
             /** Liked */
             liked?: ("american" | "mexican" | "italian" | "french" | "spanish" | "greek" | "mediterranean" | "middle_eastern" | "turkish" | "moroccan" | "ethiopian" | "west_african" | "indian" | "pakistani" | "thai" | "vietnamese" | "chinese" | "japanese" | "korean" | "filipino" | "indonesian" | "malaysian" | "caribbean" | "brazilian" | "peruvian" | "cajun_creole" | "german" | "british" | "eastern_european" | "other")[];
         };
+        /** DraftIngredient */
+        DraftIngredient: {
+            /** Ingredient Id */
+            ingredient_id: string | null;
+            /**
+             * Match Status
+             * @enum {string}
+             */
+            match_status: "matched" | "unmatched";
+            /** Name */
+            name: string;
+            /** Optional */
+            optional: boolean;
+            /** Prep Note */
+            prep_note: string | null;
+            /** Qty */
+            qty: number | null;
+            /** Raw Text */
+            raw_text: string;
+            /** Unit */
+            unit: string | null;
+        };
+        /** DraftStep */
+        DraftStep: {
+            /** Text */
+            text: string;
+            /** Timer Seconds */
+            timer_seconds: number | null;
+        };
         /** ExcludedCounts */
         ExcludedCounts: {
             /** Allergen */
@@ -180,6 +243,32 @@ export interface components {
         Health: {
             /** Status */
             status: string;
+        };
+        /**
+         * ImportAccepted
+         * @description 202 for a queued job; 200 with status 'succeeded' when a cached draft was copied.
+         */
+        ImportAccepted: {
+            /**
+             * Cached
+             * @default false
+             */
+            cached: boolean;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "succeeded" | "failed";
+        };
+        /** ImportRequest */
+        ImportRequest: {
+            /** Url */
+            url: string;
         };
         /** IngredientIn */
         IngredientIn: {
@@ -227,6 +316,54 @@ export interface components {
             raw_text: string | null;
             /** Unit */
             unit: string | null;
+        };
+        /** JobOut */
+        JobOut: {
+            /** Author Handle */
+            author_handle?: string | null;
+            /**
+             * Cached
+             * @default false
+             */
+            cached: boolean;
+            draft?: components["schemas"]["RecipeDraft"] | null;
+            /** Error */
+            error?: string | null;
+            /** Error Code */
+            error_code?: string | null;
+            /** Extraction Confidence */
+            extraction_confidence?: number | null;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /** Model Used */
+            model_used?: string | null;
+            /**
+             * Needs Input
+             * @default false
+             */
+            needs_input: boolean;
+            /**
+             * Needs Tier2
+             * @default false
+             */
+            needs_tier2: boolean;
+            /** Platform */
+            platform?: ("tiktok" | "instagram" | "facebook" | "youtube") | null;
+            /** Source Url */
+            source_url?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "succeeded" | "failed";
+            /**
+             * Tier
+             * @description Extraction tier that produced the draft
+             */
+            tier?: number | null;
         };
         /** Me */
         Me: {
@@ -414,6 +551,37 @@ export interface components {
              * Yields Leftovers
              * @default false
              */
+            yields_leftovers: boolean;
+        };
+        /** RecipeDraft */
+        RecipeDraft: {
+            /** Consumes Leftover Tag */
+            consumes_leftover_tag: string | null;
+            /** Cook Minutes */
+            cook_minutes: number | null;
+            /** Cuisine */
+            cuisine: string | null;
+            /** Flavor Tags */
+            flavor_tags: string[];
+            /** Ingredients */
+            ingredients: components["schemas"]["DraftIngredient"][];
+            /** Is Recipe Complete */
+            is_recipe_complete: boolean;
+            /** Leftover Base Tag */
+            leftover_base_tag: string | null;
+            /** Leftover Servings */
+            leftover_servings: number | null;
+            /** Missing */
+            missing: string[];
+            /** Servings */
+            servings: number | null;
+            /** Steps */
+            steps: components["schemas"]["DraftStep"][];
+            /** Texture Tags */
+            texture_tags: string[];
+            /** Title */
+            title: string;
+            /** Yields Leftovers */
             yields_leftovers: boolean;
         };
         /** RecipeList */
@@ -610,6 +778,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Health"];
+                };
+            };
+        };
+    };
+    getJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -858,6 +1057,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RecipeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    importRecipe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportRequest"];
+            };
+        };
+        responses: {
+            /** @description Cache hit: a copied draft */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportAccepted"];
+                };
+            };
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportAccepted"];
                 };
             };
             /** @description Validation Error */

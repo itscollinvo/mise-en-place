@@ -1,0 +1,242 @@
+"""Import endpoints with a fake repo, a fake queue and mocked DNS."""
+
+import uuid
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from extraction_samples import RESPONSES
+from import_fakes import FakeImportRepo, public_dns
+from job_fakes import FakeQueue
+from mise.auth import current_user
+from mise.config import get_settings
+from mise.db.imports import JobRow, get_import_repo, get_job_queue
+from mise.extraction.urls import normalize_url
+from mise.main import create_app
+from mise.routers.imports import get_resolver
+from mise.schemas.imports import split_error
+
+USER = uuid.UUID("11111111-1111-1111-1111-111111111111")
+OTHER = uuid.UUID("22222222-2222-2222-2222-222222222222")
+TIKTOK = "https://www.tiktok.com/@chef/video/123?is_from_webapp=1"
+IMPORT = "/v1/recipes/import"
+
+
+@pytest.fixture
+def repo() -> FakeImportRepo:
+    return FakeImportRepo()
+
+
+@pytest.fixture
+def queue() -> FakeQueue:
+    return FakeQueue()
+
+
+@pytest.fixture
+def client(repo: FakeImportRepo, queue: FakeQueue) -> Iterator[TestClient]:
+    app = create_app()
+    app.dependency_overrides[current_user] = lambda: str(USER)
+    app.dependency_overrides[get_import_repo] = lambda: repo
+    app.dependency_overrides[get_job_queue] = lambda: queue
+    app.dependency_overrides[get_resolver] = lambda: public_dns
+    yield TestClient(app)
+
+
+def draft_result() -> dict[str, Any]:
+    r = RESPONSES["tiktok"]
+    return {
+        "tier": 1,
+        "platform": "tiktok",
+        "source_url": "https://www.tiktok.com/@chef/video/123",
+        "author_handle": "chef",
+        "draft": {
+            **{
+                k: r[k]
+                for k in (
+                    "title",
+                    "servings",
+                    "cook_minutes",
+                    "cuisine",
+                    "flavor_tags",
+                    "texture_tags",
+                    "yields_leftovers",
+                    "leftover_servings",
+                    "leftover_base_tag",
+                    "consumes_leftover_tag",
+                    "is_recipe_complete",
+                    "missing",
+                )
+            },  # fmt: skip
+            "ingredients": [
+                {**i, "ingredient_id": None, "match_status": "unmatched"} for i in r["ingredients"]
+            ],
+            "steps": r["steps"],
+        },
+        "extraction_confidence": 0.9,
+        "model_used": "qwen2.5-3b-instruct",
+        "needs_tier2": False,
+        "needs_input": False,
+        "cached": False,
+    }
+
+
+def test_import_enqueues_and_returns_202(client: TestClient, queue: FakeQueue) -> None:
+    r = client.post(IMPORT, json={"url": TIKTOK})
+    assert r.status_code == 202
+    body = r.json()
+    assert body["status"] == "queued" and body["cached"] is False
+    row = queue.rows[uuid.UUID(body["job_id"])]
+    assert row.kind == "extract_recipe"
+    normalized = normalize_url(TIKTOK)
+    assert row.payload == {"url": normalized.url, "url_hash": normalized.url_hash}
+
+
+def test_cache_hit_returns_200_with_a_readable_job(
+    client: TestClient, repo: FakeImportRepo, queue: FakeQueue
+) -> None:
+    repo.cache[normalize_url(TIKTOK).url_hash] = draft_result()
+    r = client.post(IMPORT, json={"url": TIKTOK})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "succeeded" and body["cached"] is True
+    assert queue.rows == {}  # nothing enqueued: zero model cost
+    assert repo.counts == {}  # a cache hit does not use the daily allowance
+    job = client.get(f"/v1/jobs/{body['job_id']}").json()
+    assert job["status"] == "succeeded" and job["cached"] is True
+    assert job["model_used"] == "cache"
+    assert job["draft"]["title"] == RESPONSES["tiktok"]["title"]
+
+
+def test_daily_limit_of_15(client: TestClient, repo: FakeImportRepo, queue: FakeQueue) -> None:
+    for i in range(15):
+        assert (
+            client.post(IMPORT, json={"url": f"https://www.tiktok.com/@c/video/{i}"}).status_code
+            == 202
+        )
+    r = client.post(IMPORT, json={"url": "https://www.tiktok.com/@c/video/99"})
+    assert r.status_code == 429
+    assert r.json()["error"]["code"] == "rate_limited"
+    assert len(queue.rows) == 15
+    # A cached URL is still served after the limit is reached.
+    repo.cache[normalize_url("https://www.tiktok.com/@c/video/7").url_hash] = draft_result()
+    assert client.post(IMPORT, json={"url": "https://www.tiktok.com/@c/video/7"}).status_code == 200
+
+
+def test_limit_is_per_user_and_configurable(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("IMPORTS_PER_DAY", "1")
+    get_settings.cache_clear()
+    try:
+        assert client.post(IMPORT, json={"url": TIKTOK}).status_code == 202
+        assert client.post(IMPORT, json={"url": TIKTOK + "&x=1"}).status_code == 429
+        client.app.dependency_overrides[current_user] = lambda: str(OTHER)  # type: ignore[attr-defined]
+        assert client.post(IMPORT, json={"url": TIKTOK}).status_code == 202
+    finally:
+        get_settings.cache_clear()
+
+
+def test_failed_enqueue_refunds_the_allowance(client: TestClient, repo: FakeImportRepo) -> None:
+    class Broken(FakeQueue):
+        async def enqueue(self, *a: Any, **k: Any) -> uuid.UUID:
+            raise RuntimeError("db down")
+
+    client.app.dependency_overrides[get_job_queue] = lambda: Broken()  # type: ignore[attr-defined]
+    c = TestClient(client.app, raise_server_exceptions=False)
+    assert c.post(IMPORT, json={"url": TIKTOK}).status_code == 500
+    assert sum(repo.counts.values()) == 0
+
+
+@pytest.mark.parametrize(
+    ("url", "code"),
+    [
+        ("ftp://www.tiktok.com/x", "unsupported_scheme"),
+        ("http://127.0.0.1/admin", "unsupported_url"),
+        ("https://example.com/recipe", "unsupported_url"),
+        ("https://www.tiktok.com:8080/@a/video/1", "invalid_url"),
+    ],
+)
+def test_bad_urls_are_400_and_cost_nothing(
+    client: TestClient, repo: FakeImportRepo, queue: FakeQueue, url: str, code: str
+) -> None:
+    r = client.post(IMPORT, json={"url": url})
+    assert r.status_code == 400 and r.json()["error"]["code"] == code
+    assert queue.rows == {} and repo.counts == {}
+
+
+def test_private_dns_answer_is_400(client: TestClient, queue: FakeQueue) -> None:
+    async def private(host: str) -> list[str]:
+        return ["93.184.216.34", "192.168.0.10"]
+
+    client.app.dependency_overrides[get_resolver] = lambda: private  # type: ignore[attr-defined]
+    r = client.post(IMPORT, json={"url": TIKTOK})
+    assert r.status_code == 400 and r.json()["error"]["code"] == "blocked_host"
+    assert queue.rows == {}
+
+
+def test_missing_url_is_422(client: TestClient) -> None:
+    assert client.post(IMPORT, json={}).status_code == 422
+    assert client.post(IMPORT, json={"url": ""}).status_code == 422
+
+
+def test_requires_auth() -> None:
+    app = create_app()
+    c = TestClient(app)
+    assert c.post(IMPORT, json={"url": TIKTOK}).status_code == 401
+    assert c.get(f"/v1/jobs/{uuid.uuid4()}").status_code == 401
+
+
+# --- GET /jobs/{id} -----------------------------------------------------------------------
+
+
+def add(repo: FakeImportRepo, owner: uuid.UUID, status: str, **kw: Any) -> uuid.UUID:
+    jid = uuid.uuid4()
+    repo.add_job(owner, JobRow(jid, status, kw.get("result"), kw.get("error")))
+    return jid
+
+
+def test_job_succeeded_exposes_the_draft(client: TestClient, repo: FakeImportRepo) -> None:
+    jid = add(repo, USER, "succeeded", result=draft_result())
+    body = client.get(f"/v1/jobs/{jid}").json()
+    assert body["status"] == "succeeded" and body["tier"] == 1
+    assert body["draft"]["ingredients"][0]["match_status"] == "unmatched"
+    assert body["extraction_confidence"] == 0.9 and body["needs_tier2"] is False
+    assert body["error"] is None
+
+
+@pytest.mark.parametrize("status", ["queued", "running"])
+def test_job_in_flight_has_no_draft(client: TestClient, repo: FakeImportRepo, status: str) -> None:
+    body = client.get(f"/v1/jobs/{add(repo, USER, status)}").json()
+    assert body["status"] == status and body["draft"] is None
+
+
+def test_failed_job_reports_code_and_message(client: TestClient, repo: FakeImportRepo) -> None:
+    raw = "SourceError: PRIVATE_VIDEO: This video is private. Paste the caption instead."
+    body = client.get(f"/v1/jobs/{add(repo, USER, 'failed', error=raw)}").json()
+    assert body["status"] == "failed" and body["error_code"] == "PRIVATE_VIDEO"
+    assert body["error"] == "This video is private. Paste the caption instead."
+    assert body["draft"] is None
+
+
+def test_internal_error_text_is_not_leaked(client: TestClient, repo: FakeImportRepo) -> None:
+    raw = "TransientJobError: video host rate-limited or unreachable at 10.0.0.1"
+    body = client.get(f"/v1/jobs/{add(repo, USER, 'failed', error=raw)}").json()
+    assert body["error_code"] == "EXTRACTION_FAILED" and "10.0.0.1" not in body["error"]
+
+
+def test_other_users_job_is_404(client: TestClient, repo: FakeImportRepo) -> None:
+    jid = add(repo, OTHER, "succeeded", result=draft_result())
+    r = client.get(f"/v1/jobs/{jid}")
+    assert r.status_code == 404 and r.json()["error"]["code"] == "not_found"
+    assert client.get(f"/v1/jobs/{uuid.uuid4()}").status_code == 404
+    assert client.get("/v1/jobs/not-a-uuid").status_code == 422
+
+
+def test_split_error() -> None:
+    assert split_error(None) == (None, None)
+    assert split_error("SourceError: NOT_A_RECIPE: Nope") == ("NOT_A_RECIPE", "Nope")
+    assert split_error("PermanentJobError: no handler for kind x")[0] == "EXTRACTION_FAILED"
+    assert datetime.now(UTC)  # keep import used
