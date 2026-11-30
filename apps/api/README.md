@@ -124,6 +124,31 @@ covers the prompt and schema, so changing `build_request` needs a re-record: run
 written by hand to match the current request, not recorded from a model.
 
 
+## Planner candidate pool
+
+`GET /v1/planner/pool` (bearer token, read-only, caller's recipes only; 404 if no profile) returns
+`{eligible_count, eligible_recipe_ids, excluded: {allergen, unmatched_with_allergies, diet, disliked,
+too_long, not_owned}}` so the app can show "12 recipes eligible". Logs carry counts only.
+
+Rules live in `mise/planner/pool.py` (pure, no DB) and `mise/planner/diet.py`. Each excluded recipe
+gets one reason, first match wins, in this order:
+
+1. `not_owned`: recipe belongs to another user.
+2. `allergen`: a matched ingredient's allergens intersect the profile allergies.
+3. `unmatched_with_allergies`: the profile has any allergy and the recipe has any unmatched line
+   (unknown is unsafe, so even a partly matched recipe is excluded). No allergies means unmatched
+   lines never exclude.
+4. `diet`: a matched ingredient breaks a diet rule (vegetarian, pescatarian, gluten_free,
+   dairy_free, halal, kosher). Unmatched lines are not checked against diet.
+5. `disliked`: the recipe contains a profile dislike (ingredient id).
+6. `too_long`: `cook_minutes` is above `profile.max_cook_minutes` (unknown cook time is kept).
+
+Diet gaps: `vegan` is not in the schema's diet enum, so it has no rule; the catalog has no
+pork/alcohol flags, so halal and kosher use a name-token pork heuristic and cannot check alcohol,
+slaughter, or meat-dairy mixing; gluten_free only knows `wheat`; tofu, tempeh, and seitan are filed
+under `meat_seafood` in the catalog, so a name allow-list exempts them. AI fill (pool under 12
+recipes or fewer than 4 cuisines) is a later issue.
+
 ## Job queue and worker
 
 Background work runs through the Postgres `jobs` table (SSD 1.2, 4.5). There is no HTTP endpoint
