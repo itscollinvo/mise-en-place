@@ -893,3 +893,23 @@ Configurable meals (breakfast/lunch), multi-week planning, expiring-pantry prior
 | R10 | Backend/frontend agent drift | Medium / Medium | Generated client committed in the same PR as API changes, plus a CI codegen check |
 | R11 | Supabase Free project pauses after 7 days of inactivity | Medium / Low | Weekly keep-alive run in `deploy.yml` (§10.6) |
 | R12 | Private repo would block branch protection and CodeQL on the free plan | Resolved | The repo was made public, so both are free (§10.4) |
+
+---
+
+## 13. Implementation Notes (as built)
+
+These are places where the code differs from the design above. The code is the source of truth; docs/STATUS.md lists open gaps.
+
+| Area | As designed | As built |
+|---|---|---|
+| Jobs table (§3, §4) | `attempts <= 3` check | Migration 0003 added `status`, `payload`, `result`, `error`, and `lease_expires_at`, dropped the `attempts <= 3` check, and set the default max to 5 attempts. Leases expire after 5 minutes, so handlers must be idempotent. |
+| Job kinds (§3) | Fixed enum | Each new job kind needs its own migration with `alter type job_kind add value`. 0004 added `extract_recipe`; 0005 added the Tier 3 needs-input support. |
+| Retries (§4) | Transient errors retry | Only `TransientJobError` retries (backoff `2^attempts × 10 s`). Any other exception, or an unknown kind, fails at once. |
+| Worker wake-up (§4) | `LISTEN jobs_new` | Works only on a direct or session-mode connection. Through a transaction-mode pooler the worker falls back to 1 s polling. |
+| Profile (§3, §7) | `user_id` column, `/me` | `profiles.id` is the user id. Endpoints are `GET/PUT /v1/profile`. A profile row must exist before importing, because `usage_counters` references it. |
+| Diet (§6.2) | Rules for vegan and others | The schema enum has no `vegan`. Tofu, tempeh, and seitan are `meat_seafood`, so a name allow-list exempts them. Halal and kosher use a pork name heuristic. |
+| Pricing (§5) | `quote(ingredient_ids, region)` returning a dict; sources llm, user, kroger | `quote(ingredients, zip3)` returns `list[PriceQuote]` with source `user`, `llm`, or `seed`. Seed rows are stored as `llm` in region `'000'` and reported as `seed`. A failed LLM batch leaves those ingredients unpriced. |
+| Pantry (§3) | Staple flag per item | `pantry_items` has no staple column. The response carries the catalog's `is_staple`, read-only. |
+| Import (§4) | Video and web in one path | Video links go through yt-dlp and captions; recipe sites go through schema.org JSON-LD first, then the LLM on cleaned page text. Error codes: `PRIVATE_VIDEO`, `UNSUPPORTED_URL`, `TOO_LONG`, `NO_TEXT`, `NOT_A_RECIPE`, `STRUCTURING_FAILED`, `LLM_BUDGET_EXCEEDED`, `EXTRACTION_FAILED`. Over the daily limit returns 429 `rate_limited`. |
+| LLM budget (§9) | Hard cap | The check is `>=` before each call, so one call can overshoot the cap. Fixture mode skips the database and the budget. |
+| CI (§10.4) | `db` job on `supabase/**` | The `db` job also runs for `apps/api/**`, and runs `pytest -m db` against local Supabase. The Supabase CLI is pinned to 2.122.1 until `config.toml` moves from `[inbucket]` to `[local_smtp]`. `codegen` is a required check. |
