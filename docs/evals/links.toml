@@ -1,0 +1,262 @@
+# Extraction eval set (JYR-24). See README.md in this folder.
+#
+# Every entry below is a placeholder: it never runs. To use one, put a real public link in `url`,
+# write the hand labels in `ingredients`, check them against the video, and set status = "verified".
+# Use status = "candidate" for a link you have filled in but not yet label-checked
+# (`run --include-candidates`).
+#
+# Fully filled example (not a real link; kept as a comment so it is never loaded):
+#
+#   [[link]]
+#   id = "tt-01"
+#   status = "verified"
+#   platform = "tiktok"
+#   url = "https://www.tiktok.com/@creator/video/1234567890123456789"
+#   is_recipe = true
+#   ingredients = ["spaghetti", "butter", "garlic", "parmesan|parmigiano reggiano", "scallion|green onion"]
+#   notes = "caption lists ingredients; no caption track"
+
+version = 1
+
+[[link]]
+id = "tt-01"
+status = "placeholder"
+platform = "tiktok"
+url = "https://www.tiktok.com/@REPLACE_ME/video/0"
+is_recipe = true
+ingredients = []
+
+[[link]]
+id = "tt-02"
+status = "placeholder"
+platform = "tiktok"
+url = "https://www.tiktok.com/@REPLACE_ME/video/0"
+is_recipe = true
+ingredients = []
+
+[[link]]
+id = "tt-03"
+status = "placeholder"
+platform = "tiktok"
+url = "https://www.tiktok.com/@REPLACE_ME/video/0"
+is_recipe = true
+ingredients = []
+
+[[link]]
+id = "tt-04"
+status = "placeholder"
+platform = "tiktok"
+url = "https://www.tiktok.com/@REPLACE_ME/video/0"
+is_recipe = true
+ingredients = []
+
+[[link]]
+id = "tt-05"
+status = "placeholder"
+platform = "tiktok"
+url = "https://www.tiktok.com/@REPLACE_ME/video/0"
+is_recipe = true
+ingredients = []
+
+[[link]]
+id = "tt-06"
+status = "placeholder"
+platform = "tiktok"
+url = "https://www.tiktok.com/@REPLACE_ME/video/0"
+is_recipe = true
+ingredients = []
+
+[[link]]
+id = "tt-07"
+status = "placeholder"
+platform = "tiktok"
+url = "https://www.tiktok.com/@REPLACE_ME/video/0"
+is_recipe = true
+ingredients = []
+
+[[link]]
+id = "tt-08"
+status = "placeholder"
+platform = "tiktok"
+url = "https://www.tiktok.com/@REPLACE_ME/video/0"
+is_recipe = false
+ingredients = []
+notes = "non-recipe: cooking-adjacent video with no recipe"
+
+[[link]]
+id = "ig-01"
+status = "placeholder"
+platform = "instagram"
+url = "https://www.instagram.com/reel/REPLACE_ME"
+is_recipe = true
+ingredients = []
+
+[[link]]
+id = "ig-02"
+status = "placeholder"
+platform = "instagram"
+url = "https://www.instagram.com/reel/REPLACE_ME"
+is_recipe = true
+ingredients = []
+
+[[link]]
+id = "ig-03"
+status = "placeholder"
+platform = "instagram"
+url = "https://www.instagram.com/reel/REPLACE_ME"
+is_recipe = true
+ingredients = []
+
+[[link]]
+id = "ig-04"
+status = "placeholder"
+platform = "instagram"
+url = "https://www.instagram.com/reel/REPLACE_ME"
+is_recipe = true
+ingredients = []
+
+[[link]]
+id = "ig-05"
+status = "placeholder"
+platform = "instagram"
+url = "https://www.instagram.com/reel/REPLACE_ME"
+is_recipe = true
+ingredients = []
+
+[[link]]
+id = "ig-06"
+status = "placeholder"
+platform = "instagram"
+url = "https://www.instagram.com/reel/REPLACE_ME"
+is_recipe = true
+ingredients = []
+
+[[link]]
+id = "ig-07"
+status = "placeholder"
+platform = "instagram"
+url = "https://www.instagram.com/reel/REPLACE_ME"
+is_recipe = true
+ingredients = []
+
+[[link]]
+id = "ig-08"
+status = "placeholder"
+platform = "instagram"
+url = "https://www.instagram.com/reel/REPLACE_ME"
+is_recipe = false
+ingredients = []
+notes = "non-recipe: restaurant tour, product ad or similar"
+
+[[link]]
+id = "yt-01"
+status = "placeholder"
+platform = "youtube"
+url = "https://www.youtube.com/watch?v=REPLACE_ME"
+is_recipe = true
+ingredients = []
+
+[[link]]
+id = "yt-02"
+status = "placeholder"
+platform = "youtube"
+url = "https://www.youtube.com/watch?v=REPLACE_ME"
+is_recipe = true
+ingredients = []
+
+[[link]]
+id = "yt-03"
+status = "placeholder"
+platform = "youtube"
+url = "https://www.youtube.com/watch?v=REPLACE_ME"
+is_recipe = true
+ingredients = []
+
+[[link]]
+id = "yt-04"
+status = "placeholder"
+platform = "youtube"
+url = "https://www.youtube.com/watch?v=REPLACE_ME"
+is_recipe = true
+ingredients = []
+
+[[link]]
+id = "yt-05"
+status = "placeholder"
+platform = "youtube"
+url = "https://www.youtube.com/watch?v=REPLACE_ME"
+is_recipe = true
+ingredients = []
+
+[[link]]
+id = "yt-06"
+status = "placeholder"
+platform = "youtube"
+url = "https://www.youtube.com/watch?v=REPLACE_ME"
+is_recipe = true
+ingredients = []
+
+[[link]]
+id = "yt-07"
+status = "placeholder"
+platform = "youtube"
+url = "https://www.youtube.com/watch?v=REPLACE_ME"
+is_recipe = true
+ingredients = []
+
+[[link]]
+id = "yt-08"
+status = "placeholder"
+platform = "youtube"
+url = "https://www.youtube.com/watch?v=REPLACE_ME"
+is_recipe = false
+ingredients = []
+notes = "non-recipe: vlog or kitchen review"
+
+[[link]]
+id = "fb-01"
+status = "placeholder"
+platform = "facebook"
+url = "https://www.facebook.com/watch?v=0"
+is_recipe = true
+ingredients = []
+
+[[link]]
+id = "fb-02"
+status = "placeholder"
+platform = "facebook"
+url = "https://www.facebook.com/watch?v=0"
+is_recipe = true
+ingredients = []
+
+[[link]]
+id = "fb-03"
+status = "placeholder"
+platform = "facebook"
+url = "https://www.facebook.com/watch?v=0"
+is_recipe = true
+ingredients = []
+
+[[link]]
+id = "fb-04"
+status = "placeholder"
+platform = "facebook"
+url = "https://www.facebook.com/watch?v=0"
+is_recipe = true
+ingredients = []
+
+[[link]]
+id = "fb-05"
+status = "placeholder"
+platform = "facebook"
+url = "https://www.facebook.com/watch?v=0"
+is_recipe = true
+ingredients = []
+
+[[link]]
+id = "fb-06"
+status = "placeholder"
+platform = "facebook"
+url = "https://www.facebook.com/watch?v=0"
+is_recipe = true
+ingredients = []
