@@ -32,7 +32,7 @@ log = get_logger("mise.worker")
 
 POLL_INTERVAL_SECONDS = 1.0
 CONCURRENCY = 2
-JOB_TIMEOUT_SECONDS = 240.0  # keep below the 300 s lease
+JOB_TIMEOUT_SECONDS = 420.0  # keep below the 480 s lease; fits a Tier 2 job
 RECLAIM_INTERVAL_SECONDS = 30.0
 
 

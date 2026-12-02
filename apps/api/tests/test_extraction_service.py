@@ -10,7 +10,14 @@ import pytest
 import structlog.testing
 
 from extraction_samples import RESPONSES, SAMPLES
-from import_fakes import FakeFetchers, FakeImportRepo, FakeMatcher, metadata, public_dns
+from import_fakes import (
+    FakeFetchers,
+    FakeImportRepo,
+    FakeMatcher,
+    FakeTranscriber,
+    metadata,
+    public_dns,
+)
 from mise.config import Settings
 from mise.extraction.errors import SourceError
 from mise.extraction.service import ExtractionDeps, run_extraction, run_import
@@ -59,6 +66,7 @@ def deps(
     fetchers: FakeFetchers | None = None,
     llm: Any = None,
     matcher: FakeMatcher | None = None,
+    transcriber: FakeTranscriber | None = None,
 ) -> ExtractionDeps:
     f = fetchers or FakeFetchers()
     return ExtractionDeps(
@@ -69,6 +77,7 @@ def deps(
         fetch_transcript=f.fetch_transcript,
         resolver=public_dns,
         now=lambda: NOW,
+        transcribe_audio=transcriber,
     )
 
 

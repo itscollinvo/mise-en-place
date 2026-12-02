@@ -1,4 +1,4 @@
-"""Tier 1 extraction flow (SSD 4.1 to 4.3): cache, metadata, captions, structuring, canonicalize.
+"""Tier 1 and 2 extraction flow (SSD 4.1 to 4.3): cache, metadata, captions, audio, structuring.
 
 The flow depends only on the ports in `ExtractionDeps`, so tests run it with fakes. Nothing here
 logs captions, transcripts or model output; logs carry counts and error types only.
@@ -13,6 +13,7 @@ from typing import Any
 
 from mise.db.imports import ImportRepo
 from mise.extraction import heuristic, jsonld, pagetext, web
+from mise.extraction.audio import AudioUnavailable, tier2_eligible
 from mise.extraction.errors import SourceError
 from mise.extraction.structurer import structure_recipe
 from mise.extraction.urls import (
@@ -59,6 +60,7 @@ PASTE_CODES = {
 MetadataFetcher = Callable[[str], Awaitable[VideoMetadata]]
 TranscriptFetcher = Callable[[str], Awaitable[str | None]]
 PageFetcher = Callable[[str], Awaitable[str]]
+AudioTranscriber = Callable[[str], Awaitable[str]]
 
 
 @dataclass
@@ -72,6 +74,8 @@ class ExtractionDeps:
     now: Callable[[], datetime] = lambda: datetime.now(UTC)  # noqa: E731
     # Web pages; None means `web.fetch_page` with `resolver` for the SSRF checks of every hop.
     fetch_page: PageFetcher | None = None
+    # Tier 2 audio transcription; None means Tier 2 is disabled (TIER2_ENABLED=false).
+    transcribe_audio: AudioTranscriber | None = None
 
 
 def cache_cutoff(now: datetime) -> datetime:
@@ -313,38 +317,117 @@ async def run_extraction(job: Job, deps: ExtractionDeps) -> dict[str, Any]:
         raise SourceError("NO_TEXT", "This video has no caption to read. Paste the recipe text.")
     sufficient = heuristic.text_is_sufficient("\n".join(t for t in (caption, transcript) if t))
 
-    llm = await call_structurer(
-        deps.llm,
+    # Tier 2 only when enabled, the video has no caption track already, and it is short enough.
+    tier2_wanted = deps.transcribe_audio is not None and transcript is None
+    can_tier2 = tier2_wanted and tier2_eligible(meta.duration_seconds)
+    audio_text: str | None = None
+    tried_tier2 = False
+    if can_tier2 and not sufficient:
+        # Thin text: skip the Tier 1 model call and structure once with the audio.
+        tried_tier2 = True
+        audio_text = await try_tier2(deps, target.url, target.platform)
+
+    structured = await structure_video(
+        deps,
         job.user_id,
         platform=target.platform,
         title=meta.title,
         caption=caption,
-        transcript=transcript,
+        transcript=audio_text or transcript,
     )
-
-    data = llm.data
-    if not data["is_recipe"]:
+    if structured is None:
         raise SourceError("NOT_A_RECIPE", "This video does not look like a recipe.")
-    draft = await build_draft(data, deps.matcher)
-    confidence = float(data["confidence"])
+    draft, confidence = structured
+
+    if can_tier2 and not tried_tier2 and not draft.is_recipe_complete:
+        # Enough text but an incomplete recipe: escalate with the audio (SSD 4.3).
+        audio_text = await try_tier2(deps, target.url, target.platform)
+        if audio_text:
+            try:
+                second = await structure_video(
+                    deps,
+                    job.user_id,
+                    platform=target.platform,
+                    title=meta.title,
+                    caption=caption,
+                    transcript=audio_text,
+                )
+            except (TransientJobError, SourceError) as exc:
+                # The Tier 1 draft is already good enough to keep; do not retry the whole job.
+                code = exc.code if isinstance(exc, SourceError) else "transient"
+                log.info("tier2_structure_failed", platform=target.platform, code=code)
+                second = None
+            if second is None:
+                audio_text = None  # keep the Tier 1 draft
+            else:
+                draft, confidence = second
+    if tier2_wanted and not can_tier2 and (not sufficient or not draft.is_recipe_complete):
+        log.info("tier2_skipped", platform=target.platform, reason="too_long")
+
+    tier = 2 if audio_text else 1
     log.info(
         "extract_structured",
         platform=target.platform,
+        tier=tier,
         ingredient_count=len(draft.ingredients),
         unmatched_count=sum(1 for i in draft.ingredients if i.match_status == "unmatched"),
         confidence=round(confidence, 2),
         text_sufficient=sufficient,
         has_transcript=transcript is not None,
     )
+    if audio_text:
+        needs_tier2 = False
+        needs_input = confidence < LOW_CONFIDENCE or not draft.is_recipe_complete
+    else:
+        needs_tier2 = (not sufficient) or (not draft.is_recipe_complete)
+        needs_input = confidence < LOW_CONFIDENCE
     return {
-        "tier": 1,
+        "tier": tier,
         "platform": target.platform,
         "source_url": target.url,
         "author_handle": meta.uploader,
         "draft": draft.model_dump(mode="json"),
         "extraction_confidence": confidence,
         "model_used": MODEL_NAME,
-        "needs_tier2": (not sufficient) or (not draft.is_recipe_complete),
-        "needs_input": confidence < LOW_CONFIDENCE,
+        "needs_tier2": needs_tier2,
+        "needs_input": needs_input,
         "cached": False,
     }
+
+
+async def try_tier2(deps: ExtractionDeps, url: str, platform: str) -> str | None:
+    """Transcribe the audio, or None when Tier 2 cannot help. Never fails the job.
+
+    Only AudioUnavailable is caught: cancellation and unexpected errors still propagate. The log
+    line carries the reason code, never the URL or any transcript.
+    """
+    if deps.transcribe_audio is None:
+        return None
+    try:
+        return await deps.transcribe_audio(url)
+    except AudioUnavailable as exc:
+        log.info("tier2_skipped", platform=platform, reason=exc.reason)
+        return None
+
+
+async def structure_video(
+    deps: ExtractionDeps,
+    user_id: uuid.UUID,
+    *,
+    platform: str,
+    title: str,
+    caption: str,
+    transcript: str | None,
+) -> tuple[RecipeDraft, float] | None:
+    """One structuring call for a video. None when the model says it is not a recipe."""
+    llm = await call_structurer(
+        deps.llm,
+        user_id,
+        platform=platform,
+        title=title,
+        caption=caption,
+        transcript=transcript,
+    )
+    if not llm.data["is_recipe"]:
+        return None
+    return await build_draft(llm.data, deps.matcher), float(llm.data["confidence"])
