@@ -83,10 +83,18 @@ def test_placeholders_never_run_and_candidates_need_the_flag(tmp_path: Path) -> 
     assert [e.id for e in runnable(ds, include_candidates=True, only={"a", "b"})] == ["b"]
 
 
-def test_committed_dataset_parses_as_all_placeholders() -> None:
+def test_committed_dataset_is_structurally_valid() -> None:
+    """Holds before and after the owner fills in real links (no status or count assumptions)."""
     ds = load_dataset(REPO / "docs" / "evals" / "links.toml")
-    assert len(ds.entries) == 30
-    assert {e.status for e in ds.entries} == {"placeholder"}
-    assert runnable(ds, include_candidates=True) == []
-    assert 2 <= sum(not e.is_recipe for e in ds.entries) <= 5
-    assert {e.platform for e in ds.entries} == {"tiktok", "instagram", "youtube", "facebook"}
+    ids = [e.id for e in ds.entries]
+    assert ids and len(ids) == len(set(ids))
+    assert {e.platform for e in ds.entries} <= {"tiktok", "instagram", "youtube", "facebook", "web"}
+
+
+def test_hash_ignores_line_endings(tmp_path: Path) -> None:
+    text = "version = 1\n\n" + entry("tt-01")
+    lf, crlf = tmp_path / "lf.toml", tmp_path / "crlf.toml"
+    lf.write_bytes(text.encode())
+    crlf.write_bytes(text.replace("\n", "\r\n").encode())
+    assert b"\r\n" in crlf.read_bytes() and b"\r" not in lf.read_bytes()
+    assert load_dataset(lf).sha256 == load_dataset(crlf).sha256

@@ -30,9 +30,13 @@ For each recipe link, watch the video and list its ingredients in `ingredients`:
 - Add salt, pepper, oil or water only if the video lists them.
 - Non-recipes get no labels.
 
-Matching is forgiving: plurals and case are ignored, and a label matches a longer prediction that
-contains all its words (`"chicken thigh"` matches `"boneless chicken thighs"`). One label matches
-one prediction; a repeated prediction counts as a false positive.
+Matching is forgiving. Strict matching runs first (a shared normalized name; plurals and case
+are ignored). Then loose matching pairs the remaining labels with predictions by token subset: a
+label matches a prediction when all the label's words, singularized, appear in the prediction
+(`"chicken thigh"` matches `"boneless chicken thighs"`; `"oil"` would match `"olive oil"`, so make
+labels as specific as the video is). One label matches one prediction; a repeated prediction counts
+as a false positive. The headline F1 counts strict plus loose matches; strict F1 is shown beside it
+so you can see how much the loose pass adds.
 
 ## From placeholder to verified
 
@@ -84,7 +88,26 @@ ingredient catalog; needs `DATABASE_URL`), `--plan-notes-runs 10`.
 
 Each run writes `docs/evals/results/<date>-<label>.json` and `docs/evals/<date>-<label>.md`.
 `report <result.json>` re-renders the Markdown. `compare` writes
-`docs/evals/<date>-model-decision.md`. A run exits 0 even when targets are missed.
+`docs/evals/<date>-model-decision.md`. Existing files are never overwritten: a second run or
+decision on the same day and label gets a `-2`, `-3` suffix.
+
+Exit codes: `run` exits 0 even when targets are missed (2 for bad setup, such as no model server or
+no runnable links). `compare` exits 0 when it picks a model (possibly provisional) and 3 when no
+model meets the targets. `validate` exits 1 for an invalid dataset.
+
+Interrupted runs: each finished link is appended to
+`docs/evals/results/<date>-<label>.partial.jsonl`. On Ctrl-C or a crash the script writes a partial
+report (marked PARTIAL RUN) and keeps the checkpoint. Rerun the same command with `--resume` to
+skip the links already in the checkpoint; the final report merges both parts and the checkpoint is
+deleted.
+
+Paths: by default the script finds `docs/evals` by walking up from the source file or the current
+directory. Where the repo's docs are absent (for example inside the Docker image) pass `--dataset`
+and `--out`.
+
+Tier 2: with `--tier2` (the default) the script first checks for `ffmpeg` and `faster-whisper` and
+prints a warning if either is missing. The report records `tier2_available` and flags a run where
+Tier 2 was enabled but unavailable, or enabled but never produced a result.
 
 ## Metrics
 
@@ -92,8 +115,8 @@ Each run writes `docs/evals/results/<date>-<label>.json` and `docs/evals/<date>-
 |---|---|---|
 | valid_json_rate | Model calls that returned schema-valid JSON, over all calls that got an answer. Timeouts, server errors and budget stops are counted but left out. | 100% |
 | usable_rate | Recipe links that finished as `usable` (a draft with `needs_input` and `needs_tier2` false and confidence at least 0.75), over all recipe links. | at least 75% |
-| ingredient_f1 | Micro-averaged F1 of loose name matching, over recipe links that have labels and produced a draft (usable or needs review). Precision, recall and strict F1 are listed too. | at least 0.85 |
-| tier1_p50_s | Median wall seconds for links that finished with a Tier 1 draft. p90 is listed. Only meaningful with `--host-label vm`. | at most 60 s |
+| ingredient_f1 | Micro-averaged F1 of loose name matching, over recipe links that have labels and produced a draft (usable or needs review). It is conditional on a draft: links that failed or needed pasted text are not in it, so read it together with usable_rate. Precision, recall and strict F1 are listed too. | at least 0.85 |
+| tier1_p50_s | Median wall seconds for links that finished with a Tier 1 draft and made at least one model call (JSON-LD pages, which skip the model, are excluded). p90 is listed. Only meaningful with `--host-label vm`. | at most 60 s |
 | plan_notes_p50_s | Median seconds of the plan-notes call on a fixed invented plan. Pending until JYR-32 wires the probe (`plan_notes.py`, `TODO(JYR-32)`). | at most 15 s |
 
 Also reported: Tier 2 time, how many non-recipes were rejected or wrongly marked usable, outcome
@@ -107,8 +130,10 @@ down or timed out) or `crashed`.
 
 `compare` drops runs that miss any target, then picks the smallest model by `--params-b`, breaking
 ties by the faster Tier 1 median. A target with no data (for example plan notes) makes the pick
-provisional. If nothing qualifies it names the closest run instead. It warns when runs used
-different dataset versions or hosts.
+provisional, and so does any run that was not on the VM (`--host-label vm`), because its timings
+are not comparable to the target. If nothing qualifies it names the closest run instead. It warns
+when runs used different dataset versions (the hash ignores line endings), hosts, link counts, or a
+mix of `--include-candidates` and not.
 
 ## Privacy
 

@@ -112,3 +112,10 @@ def test_check_targets_met_missed_pending() -> None:
     assert none["plan_notes_p50_s"].status == "pending"
     off_vm = {t.metric: t for t in check_targets(summarize(good), 1.0, on_vm=False)}
     assert "VM" in off_vm["tier1_p50_s"].note
+
+
+def test_tier1_latency_excludes_links_without_a_model_call() -> None:
+    jsonld = link("web-1", platform="web", seconds=1.0, calls=[])
+    model = link("tt-01", seconds=40.0)
+    s = summarize([jsonld, model])
+    assert s.tier1_n == 1 and s.tier1_p50_s == 40.0

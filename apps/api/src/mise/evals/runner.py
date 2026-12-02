@@ -295,6 +295,7 @@ async def run_eval(
     warmup: bool = True,
     catalog: bool = False,
     progress: Callable[[str, str], None] | None = None,
+    on_result: Callable[[LinkResult], None] | None = None,
 ) -> list[LinkResult]:
     """Run links one at a time (llama-server --parallel 1), pausing politely between them."""
     results: list[LinkResult] = []
@@ -306,6 +307,8 @@ async def run_eval(
                 await asyncio.sleep(delay_s)
             row = await run_link(entry, deps, llm, catalog=catalog)
             results.append(row)
+            if on_result is not None:
+                on_result(row)  # e.g. append to a checkpoint file
             if progress is not None:
                 progress(row.id, row.outcome)
     return results

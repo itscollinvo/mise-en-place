@@ -182,22 +182,73 @@ def render_markdown(run: EvalRun) -> str:
         )
     if s.n_links < 30:
         out.append(f"- Only {s.n_links} links ran; the target set is 30, so rates are noisy.")
+    if c.get("partial"):
+        out.append("- PARTIAL RUN: it was interrupted; only the links listed above finished.")
     if not run.on_vm:
         out.append("- Timings were not measured on the VM (host label is not `vm`).")
+    if c.get("tier2") and c.get("tier2_available") is False:
+        out.append(
+            "- Tier 2 was enabled but unavailable (ffmpeg or faster-whisper missing): "
+            "uncaptioned videos could not use audio, so usable rate is understated."
+        )
+    elif c.get("tier2") and s.tier2_n == 0:
+        out.append("- Tier 2 was enabled but no link finished on Tier 2; its path is untested.")
     if any(t.status == "pending" for t in run.targets):
         out.append("- Targets marked pending have no data yet.")
     out.append("- Rows list ids, outcomes and ingredient names only; no captions or transcripts.")
     return "\n".join(out) + "\n"
 
 
+def label_part(label: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]+", "-", label).strip("-") or "run"
+
+
+def stem_for(label: str, started_at: str) -> str:
+    return f"{started_at[:10]}-{label_part(label)}"
+
+
 def file_stem(run: EvalRun) -> str:
-    label = re.sub(r"[^A-Za-z0-9._-]+", "-", run.label).strip("-") or "run"
-    return f"{run.started_at[:10]}-{label}"
+    return stem_for(run.label, run.started_at)
+
+
+def unique_stem(run: EvalRun, out_dir: Path) -> str:
+    """The file stem, with -2, -3 ... added so an earlier run's files are never overwritten."""
+    base = file_stem(run)
+    stem, n = base, 1
+    while (out_dir / "results" / f"{stem}.json").exists() or (out_dir / f"{stem}.md").exists():
+        n += 1
+        stem = f"{base}-{n}"
+    return stem
+
+
+def checkpoint_path(out_dir: Path, run_stem: str) -> Path:
+    return out_dir / "results" / f"{run_stem}.partial.jsonl"
+
+
+def append_checkpoint(path: Path, link: LinkResult) -> None:
+    """Append one finished link as a JSON line (so an interrupted run loses nothing)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(asdict(link), ensure_ascii=False) + "\n")
+
+
+def load_checkpoint(path: Path) -> list[LinkResult]:
+    links: list[LinkResult] = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            row = json.loads(line)
+            links.append(
+                LinkResult(**{**row, "calls": [CallStat(**c) for c in row.get("calls", [])]})
+            )
+    return links
 
 
 def write_run(run: EvalRun, out_dir: Path) -> tuple[Path, Path]:
-    """Write `<out>/results/<date>-<label>.json` and `<out>/<date>-<label>.md`."""
-    stem = file_stem(run)
+    """Write `<out>/results/<date>-<label>.json` and `<out>/<date>-<label>.md`.
+
+    An existing run with the same date and label is kept: the new files get a -2, -3 suffix.
+    """
+    stem = unique_stem(run, out_dir)
     json_path = out_dir / "results" / f"{stem}.json"
     md_path = out_dir / f"{stem}.md"
     json_path.parent.mkdir(parents=True, exist_ok=True)

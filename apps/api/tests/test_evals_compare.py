@@ -44,3 +44,17 @@ def test_dataset_hash_and_host_mismatch_warn() -> None:
     assert "dataset" in text and "hosts" in text
     assert "Warning" in render_decision(d)
     assert decide([run("a", 1.5), run("b", 3)]).warnings == []
+
+
+def test_run_off_the_vm_makes_the_pick_provisional() -> None:
+    d = decide([run("3b", 3, host_label="")])
+    assert d.pick == "3b" and d.provisional
+    assert "VM" in d.reason and "VM" in render_decision(d)
+
+
+def test_different_link_counts_and_candidate_flags_warn() -> None:
+    fewer = run("a", 1.5, good_links()[:2])
+    candidates = run("b", 3)
+    candidates.config["include_candidates"] = True
+    text = " ".join(decide([fewer, candidates]).warnings)
+    assert "numbers of links" in text and "candidate" in text

@@ -52,18 +52,30 @@ def decide(runs: Sequence[EvalRun]) -> Decision:
         warnings.append("Runs used different dataset versions (sha256 differs); not comparable.")
     if len({_host_key(r) for r in runs}) > 1:
         warnings.append("Runs ran on different hosts; timings are not comparable.")
+    if len({r.summary.n_links for r in runs}) > 1:
+        warnings.append("Runs covered different numbers of links; rates are not comparable.")
+    if len({bool(r.config.get("include_candidates")) for r in runs}) > 1:
+        warnings.append("Some runs included unverified candidate links and some did not.")
     if not rows:
         return Decision(None, False, rows, "No runs to compare.", warnings)
+    off_vm = [r.label for r in runs if not r.on_vm]
 
     qualifying = [r for r in rows if not r.missed]
     if qualifying:
         best = min(
             qualifying, key=lambda r: (r.params_b, r.tier1_p50_s is None, r.tier1_p50_s or 0)
         )
-        provisional = bool(best.pending)
+        provisional = bool(best.pending) or bool(off_vm)
         reason = f"{best.label} is the smallest model ({best.params_b:g}B) that misses no target."
         if provisional:
-            reason += f" Provisional: no data yet for {', '.join(best.pending)}."
+            reason += " Provisional:"
+            if best.pending:
+                reason += f" no data yet for {', '.join(best.pending)}."
+            if off_vm:
+                reason += (
+                    f" not every run was on the VM ({', '.join(off_vm)}), so timings are not "
+                    "comparable to the target."
+                )
         return Decision(best.label, provisional, rows, reason, warnings)
 
     closest = max(rows, key=lambda r: (r.met, r.usable_rate or 0.0))

@@ -140,7 +140,8 @@ def summarize(links: Sequence[LinkResult]) -> Summary:
     )[2]
 
     drafts = [lk for lk in links if lk.outcome in DRAFT_OUTCOMES]
-    t1 = [lk.wall_seconds for lk in drafts if lk.tier == 1]
+    # Tier 1 latency is about the model: links that made no model call (JSON-LD pages) are out.
+    t1 = [lk.wall_seconds for lk in drafts if lk.tier == 1 and lk.calls]
     t2 = [lk.wall_seconds for lk in drafts if lk.tier == 2]
     cat = [lk for lk in links if lk.catalog_total]
     cat_total = sum(lk.catalog_total or 0 for lk in cat)

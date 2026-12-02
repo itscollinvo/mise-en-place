@@ -103,6 +103,8 @@ def _entry(raw: Any, index: int, errors: list[str]) -> EvalEntry | None:
 
 
 def parse_dataset(data: bytes) -> EvalSet:
+    # Hash the LF form so a CRLF checkout (Windows) gives the same sha256 as Linux.
+    data = data.replace(b"\r\n", b"\n")
     try:
         doc = tomllib.loads(data.decode("utf-8"))
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:

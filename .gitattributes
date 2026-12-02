@@ -1,0 +1,3 @@
+# Keep eval files byte-identical across platforms (the dataset hash is compared between runs).
+docs/evals/links.toml text eol=lf
+docs/evals/results/*.json text eol=lf
