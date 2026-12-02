@@ -17,8 +17,8 @@ async def _run_until(worker: Worker, done: Any, timeout: float = 5.0) -> None:
     await asyncio.wait_for(task, timeout)
 
 
-def test_noop_registered_only() -> None:
-    assert set(HANDLERS) == {"noop", "extract_recipe"}
+def test_registered_handlers() -> None:
+    assert set(HANDLERS) == {"noop", "extract_recipe", "generate_plan"}
 
 
 def test_worker_runs_noop_and_shuts_down() -> None:

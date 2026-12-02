@@ -181,3 +181,29 @@ PROPOSE_RECIPES_SCHEMA: dict[str, Any] = {
     "required": ["recipes"],
     "additionalProperties": False,
 }
+
+# Plan notes (SSD 6.5): up to three leftover notes plus a short explanation.
+# The SSD said 300 tokens; 400 leaves room for three two-sentence notes and 120 words.
+PLAN_NOTES_MAX_TOKENS = 400
+PLAN_NOTES_TIMEOUT_SECONDS = 60.0
+PLAN_NOTES_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "notes": {
+            "type": "array",
+            "maxItems": 3,
+            "items": {
+                "type": "object",
+                "properties": {
+                    "day": {"type": "integer", "minimum": 1, "maximum": 6},
+                    "note": {"type": "string", "minLength": 1, "maxLength": 240},
+                },
+                "required": ["day", "note"],
+                "additionalProperties": False,
+            },
+        },
+        "explanation": {"type": "string", "minLength": 1, "maxLength": 900},
+    },
+    "required": ["notes", "explanation"],
+    "additionalProperties": False,
+}
