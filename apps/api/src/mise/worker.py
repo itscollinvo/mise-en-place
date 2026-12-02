@@ -20,6 +20,7 @@ import asyncpg
 from sqlalchemy.engine import make_url
 
 import mise.extraction.handler  # noqa: F401  (registers the extract_recipe handler)
+import mise.planner.handler  # noqa: F401  (registers the generate_plan handler)
 from mise.config import get_settings
 from mise.db.engine import get_sessionmaker
 from mise.jobs.errors import PermanentJobError, TransientJobError

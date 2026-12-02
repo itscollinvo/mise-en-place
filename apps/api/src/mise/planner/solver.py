@@ -603,6 +603,14 @@ def _dinner_variety(recipe: RecipeOut) -> set[tuple[str, str | int]]:
     return tags
 
 
+def variety_score(recipes: Sequence[RecipeOut]) -> float:
+    """How varied a week is: distinct cuisines, texture groups and primary flavors in it."""
+    tags: set[tuple[str, str | int]] = set()
+    for recipe in recipes:
+        tags |= _dinner_variety(recipe)
+    return float(len(tags))
+
+
 def _solve_greedy(week: _Week, rules: _VarietyRules) -> WeekSolution | None:
     candidates = {candidate.recipe.id: candidate for candidate in week.candidates}
     if len(candidates) < DAYS:

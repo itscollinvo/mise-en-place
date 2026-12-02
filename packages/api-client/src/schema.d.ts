@@ -143,6 +143,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Plans */
+        get: operations["listPlans"];
+        put?: never;
+        /** Create Plan */
+        post: operations["createPlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/plans/{plan_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Plan */
+        get: operations["getPlan"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/prices": {
         parameters: {
             query?: never;
@@ -531,6 +566,179 @@ export interface components {
             items: components["schemas"]["PantryItemOut"][];
             /** Next Cursor */
             next_cursor: string | null;
+        };
+        /** PlanAccepted */
+        PlanAccepted: {
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Plan Id
+             * Format: uuid
+             */
+            plan_id: string;
+            /**
+             * Status
+             * @constant
+             */
+            status: "generating";
+        };
+        /** PlanCreate */
+        PlanCreate: {
+            /** Budget Cents */
+            budget_cents?: number | null;
+            /**
+             * Week Start
+             * Format: date
+             */
+            week_start: string;
+        };
+        /** PlanMealOut */
+        PlanMealOut: {
+            /** Cook Minutes */
+            cook_minutes: number | null;
+            /** Cuisine */
+            cuisine: string | null;
+            /** Day */
+            day: number;
+            /** Est Cost Cents */
+            est_cost_cents: number | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Image Path */
+            image_path: string | null;
+            /** Is Leftover Of */
+            is_leftover_of: string | null;
+            /** Leftover From Day */
+            leftover_from_day: number | null;
+            /** Locked */
+            locked: boolean;
+            /**
+             * Recipe Id
+             * Format: uuid
+             */
+            recipe_id: string;
+            /** Servings */
+            servings: number | null;
+            /** Slot */
+            slot: string;
+            /** Source Type */
+            source_type: string;
+            /** Title */
+            title: string;
+            /** Transformation Note */
+            transformation_note: string | null;
+        };
+        /** PlanOut */
+        PlanOut: {
+            /** Budget Cents */
+            budget_cents: number | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Error */
+            error: string | null;
+            /** Error Code */
+            error_code: string | null;
+            /** Explanation */
+            explanation: string | null;
+            /** Feasible Budget Cents */
+            feasible_budget_cents: number | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Infeasible Reason */
+            infeasible_reason: ("too_few_recipes" | "over_budget" | "no_solution") | null;
+            /** Meals */
+            meals: components["schemas"]["PlanMealOut"][];
+            /** Min Feasible Budget Cents */
+            min_feasible_budget_cents: number | null;
+            /** Notes Source */
+            notes_source: ("llm" | "template") | null;
+            /** Relaxed Constraints */
+            relaxed_constraints: string[];
+            /** Solver */
+            solver: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "generating" | "ready" | "active" | "archived" | "infeasible" | "failed";
+            /** Total Est Cents */
+            total_est_cents: number | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Variety Score */
+            variety_score: number | null;
+            /**
+             * Week Start
+             * Format: date
+             */
+            week_start: string;
+        };
+        /** PlanSummary */
+        PlanSummary: {
+            /** Budget Cents */
+            budget_cents: number | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Error */
+            error: string | null;
+            /** Error Code */
+            error_code: string | null;
+            /** Explanation */
+            explanation: string | null;
+            /** Feasible Budget Cents */
+            feasible_budget_cents: number | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Infeasible Reason */
+            infeasible_reason: ("too_few_recipes" | "over_budget" | "no_solution") | null;
+            /** Min Feasible Budget Cents */
+            min_feasible_budget_cents: number | null;
+            /** Notes Source */
+            notes_source: ("llm" | "template") | null;
+            /** Relaxed Constraints */
+            relaxed_constraints: string[];
+            /** Solver */
+            solver: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "generating" | "ready" | "active" | "archived" | "infeasible" | "failed";
+            /** Total Est Cents */
+            total_est_cents: number | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Variety Score */
+            variety_score: number | null;
+            /**
+             * Week Start
+             * Format: date
+             */
+            week_start: string;
         };
         /** PoolOut */
         PoolOut: {
@@ -1246,6 +1454,101 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PoolOut"];
+                };
+            };
+        };
+    };
+    listPlans: {
+        parameters: {
+            query?: {
+                week_start?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanSummary"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    createPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanAccepted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
