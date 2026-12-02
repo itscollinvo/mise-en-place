@@ -67,7 +67,12 @@ class RecipeRepo(Protocol):
     async def get(self, user_id: uuid.UUID, recipe_id: uuid.UUID) -> RecipeOut | None: ...
 
     async def create(
-        self, user_id: uuid.UUID, data: RecipeCreate, ingredients: list[ResolvedIngredient]
+        self,
+        user_id: uuid.UUID,
+        data: RecipeCreate,
+        ingredients: list[ResolvedIngredient],
+        *,
+        source: RecipeSource = RecipeSource(),
     ) -> RecipeOut: ...
 
     async def update(

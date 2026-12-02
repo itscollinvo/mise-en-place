@@ -1,10 +1,11 @@
 """In-memory fakes for the recipe router tests (no database, no network)."""
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime, timedelta
 
-from mise.db.recipes import RecipeInUse, ResolvedIngredient
+from mise.db.recipes import RecipeInUse, RecipeSource, ResolvedIngredient
+from mise.planner.diet import CatalogIngredient
 from mise.recipes.canonicalize import Candidate
 from mise.recipes.cursor import Cursor
 from mise.schemas.recipes import (
@@ -16,6 +17,7 @@ from mise.schemas.recipes import (
     StepOut,
 )
 
+DEFAULT_SOURCE = RecipeSource()
 _EPOCH = datetime(2026, 1, 1, tzinfo=UTC)
 
 
@@ -38,6 +40,15 @@ class FakeMatcher:
 
     async def find_similar(self, name: str, limit: int = 5) -> list[Candidate]:
         return self.similar.get(name, [])
+
+
+class FakeCatalogLoader:
+    def __init__(self, rows: dict[uuid.UUID, CatalogIngredient]) -> None:
+        self.rows = rows
+
+    async def catalog(self, ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, CatalogIngredient]:
+        wanted = set(ids)
+        return {i: r for i, r in self.rows.items() if i in wanted}
 
 
 class FakeRecipeRepo:
@@ -95,17 +106,22 @@ class FakeRecipeRepo:
         return row[1] if row and row[0] == user_id else None
 
     async def create(
-        self, user_id: uuid.UUID, data: RecipeCreate, ingredients: list[ResolvedIngredient]
+        self,
+        user_id: uuid.UUID,
+        data: RecipeCreate,
+        ingredients: list[ResolvedIngredient],
+        *,
+        source: RecipeSource = DEFAULT_SOURCE,
     ) -> RecipeOut:
         now = self._now()
         recipe = RecipeOut(
             id=uuid.uuid4(),
-            source_type="manual",
-            source_url=None,
-            platform=None,
-            author_handle=None,
+            source_type=source.source_type,
+            source_url=source.source_url,
+            platform=source.platform,
+            author_handle=source.author_handle,
             image_path=None,
-            extraction_confidence=None,
+            extraction_confidence=source.extraction_confidence,
             est_cost_cents=None,
             created_at=now,
             updated_at=now,
