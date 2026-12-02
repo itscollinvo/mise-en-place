@@ -18,7 +18,7 @@ export const SOURCE_LABELS: Record<RecipeSource, string> = {
   video: "Video",
   url: "Link",
   manual: "Manual",
-  ai: "AI",
+  ai: "AI suggestion",
 };
 
 export const SOURCE_OPTIONS = Object.keys(SOURCE_LABELS) as RecipeSource[];

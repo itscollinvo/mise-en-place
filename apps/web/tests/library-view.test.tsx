@@ -108,7 +108,7 @@ describe("LibraryView", () => {
     expect(within(soup).getByText(/Serves 2/)).toBeDefined();
 
     const tinga = screen.getByRole("link", { name: /Chicken tinga/ });
-    expect(within(tinga).getByText("AI")).toBeDefined();
+    expect(within(tinga).getByText("AI suggestion")).toBeDefined();
     expect(within(tinga).getByText(/No cuisine/)).toBeDefined();
     expect(within(tinga).getByText(/Servings not set/)).toBeDefined();
 

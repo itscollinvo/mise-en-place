@@ -11,6 +11,14 @@ STRUCTURE_MAX_TOKENS = 900
 PRICE_BATCH_SIZE = 20
 PRICE_MAX_TOKENS = 900  # 20 ingredients x ~40 tokens of JSON each
 
+# AI fill (SSD 6.1): 6 to 10 whole recipes in one call. 10 recipes x ~350 tokens of JSON each.
+AI_FILL_MIN = 6
+AI_FILL_MAX = 10
+AI_FILL_MAX_TOKENS = 4000
+AI_FILL_TIMEOUT_SECONDS = 300.0  # unbenchmarked: a 3B model on CPU may need more (SSD 13)
+FLAVOR_TAGS = ["spicy", "savory", "sweet", "tangy", "smoky", "herby", "umami", "rich", "fresh"]
+TEXTURE_TAGS = ["crispy", "creamy", "crunchy", "tender", "saucy", "chewy", "soupy", "charred"]
+
 _INGREDIENT: dict[str, Any] = {
     "type": "object",
     "properties": {
@@ -94,5 +102,82 @@ PRICE_INGREDIENTS_SCHEMA: dict[str, Any] = {
         }
     },
     "required": ["prices"],
+    "additionalProperties": False,
+}
+
+_AI_INGREDIENT: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "name": {"type": "string", "minLength": 1, "maxLength": 60},
+        "qty": {"type": ["number", "null"]},
+        "unit": {"type": ["string", "null"]},
+        "optional": {"type": "boolean"},
+    },
+    "required": ["name", "qty", "unit", "optional"],
+    "additionalProperties": False,
+}
+
+_AI_RECIPE: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "title": {"type": "string", "minLength": 1, "maxLength": 120},
+        "servings": {"type": "integer", "minimum": 1, "maximum": 12},
+        "cook_minutes": {"type": "integer", "minimum": 5, "maximum": 240},
+        "cuisine": {"type": "string", "enum": _CUISINES},
+        "flavor_tags": {
+            "type": "array",
+            "maxItems": 3,
+            "items": {"type": "string", "enum": FLAVOR_TAGS},
+        },
+        "texture_tags": {
+            "type": "array",
+            "maxItems": 3,
+            "items": {"type": "string", "enum": TEXTURE_TAGS},
+        },
+        "yields_leftovers": {"type": "boolean"},
+        "leftover_servings": {"type": ["integer", "null"]},
+        "leftover_base_tag": {"type": ["string", "null"]},
+        "consumes_leftover_tag": {"type": ["string", "null"]},
+        "ingredients": {"type": "array", "minItems": 2, "maxItems": 14, "items": _AI_INGREDIENT},
+        "steps": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 8,
+            "items": {
+                "type": "object",
+                "properties": {"text": {"type": "string", "minLength": 1, "maxLength": 300}},
+                "required": ["text"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    "required": [
+        "title",
+        "servings",
+        "cook_minutes",
+        "cuisine",
+        "flavor_tags",
+        "texture_tags",
+        "yields_leftovers",
+        "leftover_servings",
+        "leftover_base_tag",
+        "consumes_leftover_tag",
+        "ingredients",
+        "steps",
+    ],
+    "additionalProperties": False,
+}
+
+PROPOSE_RECIPES_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "recipes": {
+            "type": "array",
+            "minItems": AI_FILL_MIN,
+            "maxItems": AI_FILL_MAX,
+            "items": _AI_RECIPE,
+        }
+    },
+    "required": ["recipes"],
     "additionalProperties": False,
 }
