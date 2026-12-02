@@ -65,3 +65,19 @@ def test_pool_repo_scopes_to_owner_and_loads_catalog() -> None:
         assert [r.id for r in result.eligible] == [plain]
 
     _run(body)
+
+
+def test_catalog_loads_by_ids() -> None:
+    async def body(s: AsyncSession, me: uuid.UUID, other: uuid.UUID) -> None:
+        await _recipe(s, me, "tahini", 20)
+        await s.flush()
+        repo = SqlPoolRepo(s)
+        _, loaded = await repo.load(me)
+        tahini_id = next(i for i, c in loaded.items() if c.name == "tahini")
+
+        assert await repo.catalog([]) == {}
+        got = await repo.catalog([tahini_id, uuid.uuid4()])
+        assert set(got) == {tahini_id}
+        assert "sesame" in got[tahini_id].allergens
+
+    _run(body)

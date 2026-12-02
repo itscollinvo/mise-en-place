@@ -3,6 +3,7 @@
 
 import uuid
 from collections import defaultdict
+from collections.abc import Iterable
 from typing import Annotated, Protocol
 
 from fastapi import Depends
@@ -46,15 +47,20 @@ class SqlPoolRepo:
         for recipe_id, ingredient_id in line_rows:
             lines[recipe_id].append(ingredient_id)
         ids = {i for ings in lines.values() for i in ings if i is not None}
-        catalog: dict[uuid.UUID, CatalogIngredient] = {}
-        if ids:
-            rows = await self._session.scalars(select(Ingredient).where(Ingredient.id.in_(ids)))
-            catalog = {
-                r.id: CatalogIngredient(r.id, r.name, r.category, frozenset(r.allergens or ()))
-                for r in rows
-            }
+        catalog = await self.catalog(ids)
         pool = [PoolRecipe(r.id, r.user_id, r.cook_minutes, tuple(lines[r.id])) for r in recipes]
         return pool, catalog
+
+    async def catalog(self, ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, CatalogIngredient]:
+        """Catalog rows for the given canonical ingredient ids (the catalog is global)."""
+        wanted = set(ids)
+        if not wanted:
+            return {}
+        rows = await self._session.scalars(select(Ingredient).where(Ingredient.id.in_(wanted)))
+        return {
+            r.id: CatalogIngredient(r.id, r.name, r.category, frozenset(r.allergens or ()))
+            for r in rows
+        }
 
 
 def get_pool_repo(session: Annotated[AsyncSession, Depends(get_session)]) -> PoolRepo:
