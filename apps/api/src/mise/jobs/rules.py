@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Literal
 
 DEFAULT_MAX_ATTEMPTS = 5
-DEFAULT_LEASE_SECONDS = 300  # SSD: reclaim stuck jobs after 5 minutes
+DEFAULT_LEASE_SECONDS = 480  # reclaim stuck jobs after 8 minutes (SSD says 5; Tier 2 needs more)
 BACKOFF_BASE_SECONDS = 10
 MAX_ERROR_LENGTH = 500
 

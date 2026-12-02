@@ -43,6 +43,26 @@ PR. The `codegen` CI job fails if the committed client is stale. Only
 | `LLM_TIMEOUT_SECONDS` | no | Per-call timeout. Default `90` |
 | `LLM_RECORD_FIXTURES` | no | `1` in live mode writes each answer to `tests/fixtures/llm/` |
 | `IMPORTS_PER_DAY` | no | Recipe imports per user per UTC day. Default `15` |
+| `TIER2_ENABLED` | no | `false` turns off audio transcription (Tier 2). Default `true` |
+| `TIER2_TIMEOUT_SECONDS` | no | Whole audio path (download, ffmpeg, Whisper). Default `180` |
+| `WHISPER_MODEL` | no | faster-whisper model size. Default `small` |
+| `WHISPER_COMPUTE_TYPE` | no | Default `int8` |
+| `WHISPER_CPU_THREADS` | no | Default `2` |
+| `WHISPER_MODEL_DIR` | no | Where model files are cached. Default is the library's own cache |
+
+## Tier 2 (audio transcription)
+
+When a video's caption is thin or the draft is incomplete, the worker downloads the audio with
+yt-dlp, converts it with ffmpeg and transcribes it with faster-whisper, then structures the recipe
+again. It needs `ffmpeg` on the PATH and the optional extra (`uv sync --extra whisper`); the Docker
+image has both. Without them, or with `TIER2_ENABLED=false`, imports stay on Tier 1 and Tier 3.
+
+- Only videos of known duration up to 15 minutes are transcribed. YouTube videos that already have
+  captions are skipped.
+- The audio lives in a temp directory that is deleted on success, error, timeout and cancel.
+  Nothing is stored.
+- Any Tier 2 failure keeps the Tier 1 result; it never fails or retries the job.
+- The Whisper model downloads on first use (about 500 MB for `small`).
 
 Logs are JSON; the keys `allergies`, `diet`, `dislikes` and any key containing `token` or `secret`
 are redacted.

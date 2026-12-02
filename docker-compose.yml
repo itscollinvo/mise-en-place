@@ -11,6 +11,12 @@
   worker:
     image: mise-api
     command: ["python", "-m", "mise.worker"]
+    # The Whisper model cache survives rebuilds. /tmp (Tier 2 audio scratch) is RAM-backed, so
+    # media never reaches disk.
+    volumes:
+      - whisper-cache:/var/cache/whisper
+    tmpfs:
+      - /tmp:size=256m
     env_file:
       - path: .env
         required: false
@@ -27,3 +33,6 @@
     volumes:
       - ./models:/models:ro
     command: ["-m", "/models/model.gguf", "--host", "0.0.0.0", "--port", "8080"]
+
+volumes:
+  whisper-cache:

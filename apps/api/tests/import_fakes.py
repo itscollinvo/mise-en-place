@@ -95,3 +95,18 @@ class FakeFetchers:
     async def fetch_transcript(self, video_id: str) -> str | None:
         self.transcript_calls.append(video_id)
         return self.transcript
+
+
+class FakeTranscriber:
+    """Replaces the Tier 2 audio transcriber: canned text (or raises `error`) and a call log."""
+
+    def __init__(self, text: str = "spoken words", error: Exception | None = None) -> None:
+        self.text = text
+        self.error = error
+        self.calls: list[str] = []
+
+    async def __call__(self, url: str) -> str:
+        self.calls.append(url)
+        if self.error:
+            raise self.error
+        return self.text
