@@ -16,11 +16,11 @@ the budget, the ZIP or payloads: counts, statuses and durations only.
 """
 
 import asyncio
-import contextlib
 import time
 import uuid
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -47,8 +47,8 @@ from mise.llm.schemas import (
     PLAN_NOTES_TIMEOUT_SECONDS,
 )
 from mise.log import get_logger
-from mise.planner.ai_fill import build_context, needs_ai_fill
-from mise.planner.ai_fill_service import ai_fill
+from mise.planner.ai_fill import AiFillContext, build_context, needs_ai_fill
+from mise.planner.ai_fill_service import AiFillResult, ai_fill
 from mise.planner.costs import meal_costs
 from mise.planner.diet import CatalogIngredient
 from mise.planner.ingredients import supplies_for
@@ -102,6 +102,17 @@ Step = Callable[[], Awaitable[None]]
 
 
 @dataclass
+class FillScope:
+    """What AI fill uses, on a session of its own. If the fill is cut off mid-query only that
+    session is thrown away; the job's session, and the plan, are not affected."""
+
+    matcher: IngredientMatcher
+    catalog: PoolSource
+    repo: RecipeRepo
+    commit: Step
+
+
+@dataclass
 class PlanDeps:
     plans: PlanJobRepo
     profiles: ProfileRepo
@@ -111,10 +122,9 @@ class PlanDeps:
     prices: PriceRepo
     # Builds the price service; its argument is how many seconds pricing may still take.
     quoter_for: Callable[[Callable[[], float]], Quoter]
-    matcher: IngredientMatcher
     llm: LLMClient
+    fill_scope: Callable[[], AbstractAsyncContextManager[FillScope]]
     commit: Step
-    rollback: Step
     solve: Callable[..., WeekSolution] = solve_week
     clock: Callable[[], float] = time.monotonic
 
@@ -234,28 +244,14 @@ class _Run:
             [item.name for item in self.pantry.values()],
             cheap=cheap,
         )
+        await d.commit()  # end the read transaction: no connection is held during the model call
         try:
-            result = await asyncio.wait_for(
-                ai_fill(
-                    user_id=self.uid,
-                    ctx=ctx,
-                    profile=self.pool_profile,
-                    existing_titles=self.titles,
-                    llm=d.llm,
-                    matcher=d.matcher,
-                    catalog=d.pool,
-                    repo=d.recipes,
-                ),
-                budget,
-            )
+            result = await asyncio.wait_for(self._run_fill(ctx), budget)
         except TimeoutError:
-            # Recipes saved before the cancel are not committed: drop them.
-            with contextlib.suppress(Exception):
-                await d.rollback()
+            # The fill's own session is discarded without a commit: no AI recipe is saved.
             log.warning("ai_fill_failed", reason="timeout", cheap=cheap)
             self.fill.failure = "timeout"
             return
-        await d.commit()
         self.fill.runs += 1
         self.fill.saved += len(result.saved)
         self.fill.failure = result.failure
@@ -263,6 +259,23 @@ class _Run:
         for recipe in result.saved:
             self.details[recipe.id] = recipe
             self.titles.append(recipe.title)
+
+    async def _run_fill(self, ctx: AiFillContext) -> AiFillResult:
+        d = self.deps
+        assert self.pool_profile is not None
+        async with d.fill_scope() as scope:
+            result = await ai_fill(
+                user_id=self.uid,
+                ctx=ctx,
+                profile=self.pool_profile,
+                existing_titles=self.titles,
+                llm=d.llm,
+                matcher=scope.matcher,
+                catalog=scope.catalog,
+                repo=scope.repo,
+            )
+            await scope.commit()
+        return result
 
     async def _price(self) -> None:
         d = self.deps
@@ -299,6 +312,13 @@ class _Run:
             pantry=self.pantry,
             perishable=self.perishable,
             liked_cuisines=frozenset(self.profile.cuisine_prefs.liked),
+            total_time_limit_seconds=max(
+                1.0,
+                min(
+                    SOLVE_RESERVE_SECONDS,
+                    self.remaining() - PERSIST_RESERVE_SECONDS - NOTES_MIN_SECONDS,
+                ),
+            ),
             recover=True,
             allow_ai_fill_retry=allow_retry,
         )
@@ -364,6 +384,7 @@ class _Run:
         )
 
     async def _notes(self, inp: NotesInput) -> PlanNotes:
+        await self.deps.commit()  # no transaction open during the model call
         available = self.remaining() - PERSIST_RESERVE_SECONDS
         data: Mapping[str, Any] | None = None
         if available >= NOTES_MIN_SECONDS:

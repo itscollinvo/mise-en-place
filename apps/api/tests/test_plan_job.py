@@ -4,6 +4,7 @@ import asyncio
 import json
 import time
 import uuid
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
@@ -27,7 +28,7 @@ from mise.llm.errors import (
 from mise.llm.schemas import PLAN_NOTES_SCHEMA
 from mise.planner.ai_fill_service import AiFillResult
 from mise.planner.diet import CatalogIngredient
-from mise.planner.plan_job import PlanDeps, run_plan
+from mise.planner.plan_job import FillScope, PlanDeps, run_plan
 from mise.planner.pool import PoolRecipe
 from mise.planner.solver import PlannedMeal, SolverKind, SolveStatus, WeekSolution
 from mise.pricing.packages import PurchaseLine
@@ -93,7 +94,8 @@ class Harness:
     llm: FakeNotesLLM
     quoter: FakeQuoter
     commits: list[str]
-    rollbacks: list[str]
+    fill_commits: list[str]
+    fill_sessions: list[str]
     plan_id: uuid.UUID
 
     def job(self, **over: Any) -> Job:
@@ -130,13 +132,19 @@ def make(
     llm = llm if llm is not None else FakeNotesLLM(GOOD_NOTES)
     quoter = FakeQuoter([quote(FLOUR, price=500)] if priced else [])
     commits: list[str] = []
-    rollbacks: list[str] = []
+    fill_commits: list[str] = []
+    fill_sessions: list[str] = []
 
     async def commit() -> None:
         commits.append("commit")
 
-    async def rollback() -> None:
-        rollbacks.append("rollback")
+    async def fill_commit() -> None:
+        fill_commits.append("commit")
+
+    @asynccontextmanager
+    async def fill_scope() -> Any:
+        fill_sessions.append("open")
+        yield FillScope(FakeMatcher({}), FakePool(repo), repo, fill_commit)
 
     deps = PlanDeps(
         plans=plans,
@@ -146,14 +154,13 @@ def make(
         pantry=FakePantryRepo({}),
         prices=FakePriceRepo([ing(2, "flour", package_size=Decimal(1000), package_unit="g")]),
         quoter_for=lambda slack: quoter,
-        matcher=FakeMatcher({}),
         llm=llm,  # type: ignore[arg-type]
+        fill_scope=fill_scope,
         commit=commit,
-        rollback=rollback,
     )
     if solve is not None:
         deps.solve = solve
-    return Harness(deps, plans, repo, llm, quoter, commits, rollbacks, plan.id)
+    return Harness(deps, plans, repo, llm, quoter, commits, fill_commits, fill_sessions, plan.id)
 
 
 def good_library(n: int = 12, **changes: Any) -> list[RecipeOut]:
@@ -203,7 +210,7 @@ def test_a_full_library_becomes_a_ready_plan() -> None:
     assert all(m.est_cost_cents is not None for m in saved.meals)
     assert sum(m.est_cost_cents or 0 for m in saved.meals) == saved.total_est_cents - 300
     assert h.plans.plans[h.plan_id][1].status == "ready"
-    assert h.rollbacks == [] and h.commits  # prices, then the plan
+    assert h.fill_sessions == [] and h.commits  # prices, then the plan
 
 
 def test_the_notes_call_is_one_bounded_schema_call() -> None:
@@ -319,12 +326,12 @@ def test_a_thin_pool_runs_ai_fill_once_and_merges_the_recipes(fill_must_not_run:
     result = h.run()
     (call,) = fill_must_not_run.calls
     assert call["ctx"].cheap is False and call["user_id"] == USER
-    assert call["repo"] is h.recipes and call["catalog"] is h.deps.pool
+    assert call["repo"] is h.recipes
     assert call["existing_titles"] and call["profile"].user_id == USER
     assert result["ai_fill"] == {"runs": 1, "saved": 4, "failure": None}
     pool, _ = solve.calls[0]
     assert len(pool.eligible) == 12
-    assert h.rollbacks == [] and len(h.commits) >= 2  # the fill, then prices
+    assert h.fill_commits == ["commit"] and len(h.commits) >= 2  # fill on its own session
 
 
 def test_a_failed_ai_fill_does_not_stop_the_plan(fill_must_not_run: AiFillSpy) -> None:
@@ -336,7 +343,7 @@ def test_a_failed_ai_fill_does_not_stop_the_plan(fill_must_not_run: AiFillSpy) -
     assert result["ai_fill"] == {"runs": 1, "saved": 0, "failure": "llm_unavailable"}
 
 
-def test_ai_fill_that_runs_out_of_time_is_rolled_back(
+def test_ai_fill_that_runs_out_of_time_saves_nothing_and_the_plan_is_ready(
     monkeypatch: pytest.MonkeyPatch, fill_must_not_run: AiFillSpy
 ) -> None:
     fill_must_not_run.delay = 30
@@ -344,7 +351,8 @@ def test_ai_fill_that_runs_out_of_time_is_rolled_back(
     monkeypatch.setattr(plan_job, "AI_FILL_MIN_SECONDS", 0.0)
     h = make(recipes=thin_library())
     result = h.run()
-    assert h.rollbacks == ["rollback"]
+    assert h.fill_sessions == ["open"] and h.fill_commits == []  # its session was discarded
+    assert len(h.plans.ready) == 1 and len(h.plans.ready[0].meals) == 7
     assert result["status"] == "ready" and result["ai_fill"]["failure"] == "timeout"
     assert result["ai_fill"]["runs"] == 0
 
@@ -492,3 +500,72 @@ def test_ready_plan_meals_are_plain_writes() -> None:
     h = make()
     h.run()
     assert all(isinstance(m, PlanMealWrite) for m in h.plans.ready[0].meals)
+
+
+# --- time and transactions ---
+
+
+def test_the_solver_gets_a_total_time_limit_inside_the_reserve() -> None:
+    solve = ScriptedSolve(crafted_week(good_library()))
+    make(solve=solve).run()
+    limit = solve.calls[0][1]["total_time_limit_seconds"]
+    assert 1.0 <= limit <= plan_job.SOLVE_RESERVE_SECONDS
+
+
+def test_the_transaction_is_ended_before_the_notes_call() -> None:
+    h = make()
+    seen: list[int] = []
+    original = h.llm.call
+
+    async def spy(**kwargs: Any) -> Any:
+        seen.append(len(h.commits))
+        return await original(**kwargs)
+
+    h.llm.call = spy  # type: ignore[method-assign]
+    h.run()
+    assert seen and seen[0] == len(h.commits) - 1  # only the final write commits after it
+
+
+def test_the_transaction_is_ended_before_ai_fill(
+    monkeypatch: pytest.MonkeyPatch, fill_must_not_run: AiFillSpy
+) -> None:
+    h = make(recipes=thin_library())
+    seen: list[int] = []
+
+    async def spy(**kwargs: Any) -> Any:
+        seen.append(len(h.commits))
+        return await fill_must_not_run(**kwargs)
+
+    monkeypatch.setattr(plan_job, "ai_fill", spy)
+    h.run()
+    assert seen == [1]
+
+
+def test_price_batches_end_the_transaction_and_respect_the_deadline() -> None:
+    from mise.pricing.deadline import DeadlinePriceProvider
+
+    class Inner:
+        def __init__(self, delay: float = 0) -> None:
+            self.delay = delay
+            self.calls = 0
+
+        async def quote(self, ingredients: Any, zip3: str) -> Any:
+            self.calls += 1
+            await asyncio.sleep(self.delay)
+            return [quote(FLOUR)]
+
+    async def scenario() -> None:
+        events: list[str] = []
+
+        async def before() -> None:
+            events.append("before")
+
+        inner = Inner()
+        ok = DeadlinePriceProvider(inner, lambda: 100.0, before=before)
+        assert len(await ok.quote([], "000")) == 1 and events == ["before"]
+        tight = DeadlinePriceProvider(inner, lambda: 1.0, before=before)
+        assert await tight.quote([], "000") == [] and inner.calls == 1 and events == ["before"]
+        slow = DeadlinePriceProvider(Inner(30), lambda: 100.0, min_seconds=0, max_seconds=0.05)
+        assert await slow.quote([], "000") == []
+
+    asyncio.run(scenario())

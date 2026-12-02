@@ -1,5 +1,6 @@
 """Database-independent weekly CP-SAT planner (SSD 6.4)."""
 
+import time
 import uuid
 from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
@@ -25,6 +26,7 @@ from mise.schemas.pantry import PantryItemIn, PantryItemOut
 from mise.schemas.recipes import RecipeOut
 
 DAYS = 7
+MIN_ATTEMPT_SECONDS = 0.5
 log = structlog.get_logger(__name__)
 TEXTURE_GROUPS = (
     frozenset({"crispy", "crunchy"}),
@@ -104,6 +106,7 @@ class _Week:
     liked_cuisines: frozenset[str]
     weights: PlannerWeights
     time_limit_seconds: float
+    stop_at: float | None = None  # time.monotonic() deadline for the whole solve
 
 
 @dataclass(frozen=True)
@@ -326,6 +329,7 @@ def solve_week(
     staples_allowance_cents: int = STAPLES_ALLOWANCE_CENTS,
     weights: PlannerWeights = DEFAULT_WEIGHTS,
     time_limit_seconds: float = 5.0,
+    total_time_limit_seconds: float | None = None,
     recover: bool = False,
     allow_ai_fill_retry: bool = False,
 ) -> WeekSolution:
@@ -333,7 +337,9 @@ def solve_week(
 
     Optional ingredient lines are omitted from the cost. The producer must yield a full
     household's portion of leftovers. The transformer still needs its listed ingredients
-    and may also be cooked fresh. The time limit applies per CP-SAT attempt.
+    and may also be cooked fresh. The time limit applies per CP-SAT attempt;
+    `total_time_limit_seconds` caps the whole call: attempts are cut to the time left, and no
+    further ladder rung, retry request or budget diagnosis starts once it has passed.
 
     Use recover=True for the relaxation ladder, greedy fallback, and budget diagnosis. The
     greedy attempt uses the same constraints as the CP-SAT attempt that failed. A plan job
@@ -389,6 +395,9 @@ def solve_week(
         liked_cuisines=frozenset(_tag(value) for value in liked_cuisines) - {""},
         weights=weights,
         time_limit_seconds=time_limit_seconds,
+        stop_at=None
+        if total_time_limit_seconds is None
+        else time.monotonic() + total_time_limit_seconds,
     )
     strict = _VarietyRules(min(4, week.cuisine_count))
     if recover:
@@ -406,13 +415,18 @@ def _recover_week(week: _Week, strict: _VarietyRules, *, allow_ai_fill_retry: bo
     adjacency = replace(
         cuisines, max_repeats=1, relaxed=(*cuisines.relaxed, RelaxedConstraint.CUISINE_ADJACENCY)
     )
-    for rules in dict.fromkeys((strict, textures, cuisines, adjacency)):
+    result = WeekSolution(SolveStatus.INFEASIBLE, unpriced_recipes=week.unpriced)
+    for index, rules in enumerate(dict.fromkeys((strict, textures, cuisines, adjacency))):
+        if index and _out_of_time(week):
+            return result
         result = _try_cp(week, rules)
         if result.status in (SolveStatus.UNKNOWN, SolveStatus.MODEL_INVALID, SolveStatus.ERROR):
             return _solve_greedy(week, rules) or result
         if result.status != SolveStatus.INFEASIBLE:
             return result
 
+    if _out_of_time(week):
+        return result  # no time for an AI-fill retry or the budget diagnosis
     if allow_ai_fill_retry:
         return replace(result, retry_with_ai_fill=True)
     cheapest = _try_cp(week, adjacency, minimize_cost=True)
@@ -421,6 +435,18 @@ def _recover_week(week: _Week, strict: _VarietyRules, *, allow_ai_fill_retry: bo
     if cheapest.status == SolveStatus.FEASIBLE:
         return replace(result, feasible_budget_cents=cheapest.total_cost_cents)
     return result
+
+
+def _out_of_time(week: _Week) -> bool:
+    return week.stop_at is not None and time.monotonic() >= week.stop_at
+
+
+def _attempt_limit(week: _Week) -> float:
+    """Seconds for one CP-SAT attempt: the per-attempt limit, cut to what the total allows."""
+    if week.stop_at is None:
+        return week.time_limit_seconds
+    left = max(week.stop_at - time.monotonic(), MIN_ATTEMPT_SECONDS)
+    return min(week.time_limit_seconds, left)
 
 
 def _try_cp(week: _Week, rules: _VarietyRules, *, minimize_cost: bool = False) -> WeekSolution:
@@ -472,7 +498,7 @@ def _solve_cp(week: _Week, rules: _VarietyRules, *, minimize_cost: bool = False)
 
     solver = cp_model.CpSolver()
     solver.parameters.num_workers = 4
-    solver.parameters.max_time_in_seconds = week.time_limit_seconds
+    solver.parameters.max_time_in_seconds = _attempt_limit(week)
     status = SolveStatus(solver.status_name(solver.solve(model)).lower())
     if status not in (SolveStatus.OPTIMAL, SolveStatus.FEASIBLE):
         return replace(empty, status=status)

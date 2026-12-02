@@ -152,6 +152,9 @@ def test_a_plan_still_generating_is_returned_without_using_the_limit(
     assert second.json() == first
     assert sum(repo.counts.values()) == 1
     assert len(repo.plans) == 1
+    # A different budget does not start a second job: the plan in flight is returned.
+    assert post(client, budget_cents=5000).json() == first
+    assert next(iter(repo.plans.values()))[1].budget_cents == 12000
 
 
 def test_a_failed_plan_does_not_block_a_new_one(client: TestClient, repo: FakePlanRepo) -> None:

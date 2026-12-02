@@ -58,24 +58,17 @@ async def create_plan(
             409, "profile_incomplete", "Set a weekly budget in your profile or send budget_cents."
         )
 
-    # A plan for this week that is still being built is returned as is, without using the limit.
-    inflight = await plans.find_inflight(uid, body.week_start)
-    if inflight is not None:
-        return PlanAccepted(plan_id=inflight[0], job_id=inflight[1], status="generating")
-
+    # One transaction: lock the user, return a plan still being built for this week as is (even
+    # if budget_cents differs, and without using the limit), else take quota and insert plan+job.
     limit = get_settings().PLAN_GENERATIONS_PER_DAY
-    day = now.date()
-    if not await plans.try_consume_generation(uid, day, limit):
+    started = await plans.start_generating(uid, body.week_start, budget, now.date(), limit)
+    if started is None:
         raise ApiError(
             429, "rate_limited", f"Daily plan limit of {limit} reached. Try again tomorrow."
         )
-    try:
-        plan_id, job_id = await plans.create_generating(uid, body.week_start, budget)
-    except Exception:
-        await plans.refund_generation(uid, day)
-        raise
-    log.info("plan_enqueued")
-    return PlanAccepted(plan_id=plan_id, job_id=job_id, status="generating")
+    if started.created:
+        log.info("plan_enqueued")
+    return PlanAccepted(plan_id=started.plan_id, job_id=started.job_id, status="generating")
 
 
 @router.get("/plans/{plan_id}", operation_id="getPlan")

@@ -412,6 +412,18 @@ def test_budget_diagnosis_uses_cheapest_package_cost_and_reports_proof(monkeypat
     assert scenario.solve(800, recover=True).total_cost_cents == 800
 
 
+def test_total_time_limit_stops_the_ladder_before_retry_and_diagnosis():
+    recipes = [recipe(i, ingredients=[line(qty=200)]) for i in range(7)]
+    scenario = Scenario(recipes, {FLOUR: quote()})
+    out = scenario.solve(
+        800, recover=True, allow_ai_fill_retry=True, total_time_limit_seconds=0.000001
+    )
+    assert out.status == SolveStatus.INFEASIBLE
+    assert not out.retry_with_ai_fill and out.min_feasible_budget_cents is None
+    ample = scenario.solve(800, recover=True, allow_ai_fill_retry=True, total_time_limit_seconds=60)
+    assert ample.retry_with_ai_fill
+
+
 def test_ai_fill_retry_boundary_precedes_budget_diagnosis():
     recipes = [recipe(i, ingredients=[line(qty=200)]) for i in range(7)]
     scenario = Scenario(recipes, {FLOUR: quote()})

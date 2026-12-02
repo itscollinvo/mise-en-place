@@ -12,6 +12,7 @@ from mise.db.plans import (
     PlanJobRow,
     PlanMealRow,
     PlanRow,
+    PlanStart,
     ReadyPlan,
 )
 from mise.llm.client import LLMResult
@@ -87,9 +88,9 @@ class FakePlanRepo:
 
     # --- API ---
 
-    async def find_inflight(
-        self, user_id: uuid.UUID, week_start: date
-    ) -> tuple[uuid.UUID, uuid.UUID] | None:
+    async def start_generating(
+        self, user_id: uuid.UUID, week_start: date, budget_cents: int, day: date, limit: int
+    ) -> PlanStart | None:
         for owner, row in self.plans.values():
             if (
                 owner == user_id
@@ -98,24 +99,17 @@ class FakePlanRepo:
                 and row.job_status in ("queued", "running")
                 and row.job_id is not None
             ):
-                return row.id, row.job_id
-        return None
-
-    async def try_consume_generation(self, user_id: uuid.UUID, day: date, limit: int) -> bool:
+                return PlanStart(row.id, row.job_id, created=False)
         used = self.counts.get((user_id, day), 0)
         if used >= limit:
-            return False
+            return None
         self.counts[user_id, day] = used + 1
-        return True
-
-    async def refund_generation(self, user_id: uuid.UUID, day: date) -> None:
-        self.counts[user_id, day] = max(self.counts.get((user_id, day), 0) - 1, 0)
-
-    async def create_generating(
-        self, user_id: uuid.UUID, week_start: date, budget_cents: int
-    ) -> tuple[uuid.UUID, uuid.UUID]:
-        if self.fail_create is not None:
-            raise self.fail_create
+        try:
+            if self.fail_create is not None:
+                raise self.fail_create
+        except BaseException:
+            self.counts[user_id, day] = used  # the real transaction rolls the quota back
+            raise
         job_id = uuid.uuid4()
         row = self.add(
             user_id,
@@ -124,7 +118,7 @@ class FakePlanRepo:
             job_id=job_id,
             job_status="queued",
         )
-        return row.id, job_id
+        return PlanStart(row.id, job_id, created=True)
 
     async def get(self, user_id: uuid.UUID, plan_id: uuid.UUID) -> PlanRow | None:
         found = self.plans.get(plan_id)

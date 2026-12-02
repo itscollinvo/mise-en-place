@@ -319,22 +319,54 @@ def test_in_flight_plan_is_returned_and_a_dead_job_reads_as_failed() -> None:
     _run(body)
 
 
-def test_daily_plan_counter_stops_at_the_limit_and_refunds() -> None:
+def test_daily_plan_counter_stops_at_the_limit_and_rolls_back_failures() -> None:
     async def body(maker: Maker, a: uuid.UUID, b: uuid.UUID) -> None:
+        today = datetime.now(UTC).date()
+        week = lambda n: WEEK + timedelta(weeks=n)  # noqa: E731
         async with maker() as s:
             repo = SqlPlanRepo(s)
-            today = datetime.now(UTC).date()
-            assert [await repo.try_consume_generation(a, today, 2) for _ in range(3)] == [
-                True,
-                True,
-                False,
-            ]
-            assert await repo.try_consume_generation(b, today, 2)
-            await repo.refund_generation(a, today)
-            assert await repo.try_consume_generation(a, today, 2)
-            n = await s.scalar(
-                text("select plan_generations from usage_counters where user_id = :u"), {"u": a}
+            first = await repo.start_generating(a, week(0), 9000, today, 2)
+            second = await repo.start_generating(a, week(1), 9000, today, 2)
+            assert first and first.created and second and second.created
+            assert await repo.start_generating(a, week(2), 9000, today, 2) is None
+            # Another user has their own count; the same week in flight is no new use.
+            assert await repo.start_generating(b, week(0), 9000, today, 2)
+            again = await repo.start_generating(a, week(0), 1234, today, 2)
+            assert again and not again.created and again.plan_id == first.plan_id
+            count = text("select plan_generations from usage_counters where user_id = :u")
+            assert await s.scalar(count, {"u": a}) == 2
+
+            # A failure after the quota was taken rolls the quota back with it.
+            await s.execute(text("delete from meal_plans where user_id = :u"), {"u": a})
+            await s.execute(text("delete from jobs where user_id = :u"), {"u": a})
+            await s.execute(
+                text("update usage_counters set plan_generations = 1 where user_id = :u"),
+                {"u": a},
             )
-            assert n == 2
+            await s.commit()
+            with pytest.raises(Exception, match="week_start"):
+                await repo.start_generating(a, None, 9000, today, 2)  # type: ignore[arg-type]
+            assert await s.scalar(count, {"u": a}) == 1
+
+    _run(body)
+
+
+def test_concurrent_posts_for_one_week_start_one_job() -> None:
+    async def body(maker: Maker, me: uuid.UUID, _other: uuid.UUID) -> None:
+        async with _client(maker, me) as one, _client(maker, me) as two:
+            results = await asyncio.gather(*[_post(c) for c in (one, two, one, two)])
+        assert all(r == results[0] for r in results)
+        async with maker() as s:
+            plans = await s.scalar(
+                text("select count(*) from meal_plans where user_id = :u"), {"u": me}
+            )
+            jobs = await s.scalar(
+                text("select count(*) from jobs where user_id = :u and kind = 'generate_plan'"),
+                {"u": me},
+            )
+            used = await s.scalar(
+                text("select plan_generations from usage_counters where user_id = :u"), {"u": me}
+            )
+        assert (plans, jobs, used) == (1, 1, 1)
 
     _run(body)

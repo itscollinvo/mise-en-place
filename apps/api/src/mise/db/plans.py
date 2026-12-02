@@ -102,25 +102,27 @@ class InfeasiblePlan:
     explanation: str
 
 
+@dataclass(frozen=True)
+class PlanStart:
+    plan_id: uuid.UUID
+    job_id: uuid.UUID
+    created: bool  # False when an in-flight plan was returned
+
+
 class PlanRepo(Protocol):
     """What the API needs."""
 
-    async def find_inflight(
-        self, user_id: uuid.UUID, week_start: date
-    ) -> tuple[uuid.UUID, uuid.UUID] | None:
-        """(plan_id, job_id) of this week's plan that is still generating, or None."""
-        ...
+    async def start_generating(
+        self, user_id: uuid.UUID, week_start: date, budget_cents: int, day: date, limit: int
+    ) -> PlanStart | None:
+        """Start a plan job for the week, in one transaction that is committed here.
 
-    async def try_consume_generation(self, user_id: uuid.UUID, day: date, limit: int) -> bool:
-        """Count one plan generation for `day`; False (no change) when `limit` is reached."""
-        ...
-
-    async def refund_generation(self, user_id: uuid.UUID, day: date) -> None: ...
-
-    async def create_generating(
-        self, user_id: uuid.UUID, week_start: date, budget_cents: int
-    ) -> tuple[uuid.UUID, uuid.UUID]:
-        """Insert the plan and its job in one transaction and commit. Returns (plan_id, job_id)."""
+        The user's profile row is locked first, so concurrent calls for one user run one at a
+        time. A plan for this week that is still generating (its job queued or running) is
+        returned as is, whatever `budget_cents` says, and uses no quota. Otherwise one unit of
+        the day's quota is taken and the plan and its job are inserted; None when `limit` is
+        reached. If anything fails or the call is cancelled, the transaction (quota included)
+        is rolled back."""
         ...
 
     async def get(self, user_id: uuid.UUID, plan_id: uuid.UUID) -> PlanRow | None: ...
@@ -185,7 +187,7 @@ class SqlPlanRepo:
 
     # --- API ---
 
-    async def find_inflight(
+    async def _find_inflight(
         self, user_id: uuid.UUID, week_start: date
     ) -> tuple[uuid.UUID, uuid.UUID] | None:
         row = (
@@ -203,7 +205,7 @@ class SqlPlanRepo:
         ).first()
         return None if row is None else (row.id, row.job_id)
 
-    async def try_consume_generation(self, user_id: uuid.UUID, day: date, limit: int) -> bool:
+    async def _consume(self, user_id: uuid.UUID, day: date, limit: int) -> bool:
         row = (
             await self._session.execute(
                 text(
@@ -218,21 +220,9 @@ class SqlPlanRepo:
                 {"u": user_id, "d": day, "limit": limit},
             )
         ).first()
-        await self._session.commit()
         return row is not None
 
-    async def refund_generation(self, user_id: uuid.UUID, day: date) -> None:
-        await self._session.rollback()
-        await self._session.execute(
-            text(
-                "update usage_counters set plan_generations = greatest(plan_generations - 1, 0) "
-                "where user_id = :u and day = :d"
-            ),
-            {"u": user_id, "d": day},
-        )
-        await self._session.commit()
-
-    async def create_generating(
+    async def _create(
         self, user_id: uuid.UUID, week_start: date, budget_cents: int
     ) -> tuple[uuid.UUID, uuid.UUID]:
         plan_id: uuid.UUID = (
@@ -267,8 +257,28 @@ class SqlPlanRepo:
             text("update meal_plans set job_id = :j where id = :p and user_id = :u"),
             {"j": job_id, "p": plan_id, "u": user_id},
         )
-        await self._session.commit()
         return plan_id, job_id
+
+    async def start_generating(
+        self, user_id: uuid.UUID, week_start: date, budget_cents: int, day: date, limit: int
+    ) -> PlanStart | None:
+        try:
+            # Serialize this user's starts: two requests must not both pass the in-flight check.
+            await self._session.execute(
+                text("select 1 from profiles where id = :u for update"), {"u": user_id}
+            )
+            if (inflight := await self._find_inflight(user_id, week_start)) is not None:
+                await self._session.commit()
+                return PlanStart(inflight[0], inflight[1], created=False)
+            if not await self._consume(user_id, day, limit):
+                await self._session.commit()
+                return None
+            plan_id, job_id = await self._create(user_id, week_start, budget_cents)
+            await self._session.commit()
+        except BaseException:  # includes cancellation: the quota goes back with the rollback
+            await self._session.rollback()
+            raise
+        return PlanStart(plan_id, job_id, created=True)
 
     async def get(self, user_id: uuid.UUID, plan_id: uuid.UUID) -> PlanRow | None:
         row = (

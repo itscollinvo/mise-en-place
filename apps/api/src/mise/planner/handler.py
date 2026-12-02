@@ -1,6 +1,7 @@
 """The `generate_plan` job handler. Importing this module registers it with the worker."""
 
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -15,7 +16,7 @@ from mise.db.recipes import SqlRecipeRepo
 from mise.jobs.errors import PermanentJobError
 from mise.jobs.handlers import register
 from mise.jobs.queue import Job, JobResult
-from mise.planner.plan_job import PlanDeps, Quoter, run_plan
+from mise.planner.plan_job import FillScope, PlanDeps, Quoter, run_plan
 from mise.pricing.deadline import DeadlinePriceProvider
 from mise.pricing.deps import get_llm_client
 from mise.pricing.llm_provider import LLMPriceProvider
@@ -35,7 +36,20 @@ async def run_generate_plan(
         llm = get_llm_client()
 
         def quoter_for(slack: Callable[[], float]) -> Quoter:
-            return PriceService(prices, DeadlinePriceProvider(LLMPriceProvider(llm, uid), slack))
+            provider = DeadlinePriceProvider(
+                LLMPriceProvider(llm, uid), slack, before=session.commit
+            )
+            return PriceService(prices, provider)
+
+        @asynccontextmanager
+        async def fill_scope() -> AsyncIterator[FillScope]:
+            async with maker() as fill_session:
+                yield FillScope(
+                    SqlIngredientMatcher(fill_session),
+                    SqlPoolRepo(fill_session),
+                    SqlRecipeRepo(fill_session),
+                    fill_session.commit,
+                )
 
         deps = PlanDeps(
             plans=SqlPlanRepo(session),
@@ -45,10 +59,9 @@ async def run_generate_plan(
             pantry=SqlPantryRepo(session),
             prices=prices,
             quoter_for=quoter_for,
-            matcher=SqlIngredientMatcher(session),
             llm=llm,
+            fill_scope=fill_scope,
             commit=session.commit,
-            rollback=session.rollback,
         )
         return await run_plan(job, deps)
 
