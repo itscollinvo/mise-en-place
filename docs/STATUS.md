@@ -1,6 +1,6 @@
 # Mise en Place: Project Status
 
-**As of:** 2026-12-01 · `master` at the merge of PR #41.
+**As of:** 2026-12-01 · `master` at the merge of PRs #43 and #44.
 
 This is the handoff page. Start a new work session here, then check Linear (project "Mise en Place", team `JYR`) for the live state. Issue IDs map as `MEP-n` (docs/BACKLOG.md) = `JYR-(n+4)` (Linear).
 
@@ -10,9 +10,9 @@ This is the handoff page. Start a new work session here, then check Linear (proj
 |---|---|---|
 | M0 Foundations | Done | JYR-5 to JYR-13 |
 | M1 Recipe library | Done | JYR-14 to JYR-19 |
-| M2 Video import | Tiers 1 and 3 and the import UI done; Tier 2 and the eval set open | JYR-20, JYR-22, JYR-23 |
+| M2 Video import | Tiers 1, 2, and 3 and the import UI done; the eval set open | JYR-20 to JYR-23 |
 | M3 Pricing and pantry | Done | JYR-25 to JYR-27 |
-| M4 Planner | Candidate pool, CP-SAT core, and relaxation/greedy fallback done; AI fill, plan job, edits, and UI open | JYR-28 to JYR-30 |
+| M4 Planner | Candidate pool, CP-SAT core, relaxation/greedy fallback, and AI fill done; plan job, edits, and UI open | JYR-28 to JYR-31 |
 | M5 Grocery list | Not started | — |
 | M6 Polish and demo | Not started | — |
 
@@ -20,16 +20,18 @@ This is the handoff page. Start a new work session here, then check Linear (proj
 
 | Issue | What | Why it matters |
 |---|---|---|
-| JYR-31 (MEP-27) | AI fill: propose recipes when the library is too small | Blocks the plan job (JYR-32), which blocks all of M4 UI and M5 |
-| JYR-21 (MEP-17) | Tier 2 extraction: audio and faster-whisper | Blocks the eval set (JYR-24), which decides the model |
+| JYR-32 (MEP-28) | Plan job: POST /plans, transformation notes, and explanation | Blocks all of M4 UI and M5. It wires in `needs_ai_fill` and `ai_fill`; the `planner/ai_fill_service.py` docstring gives the call order, including the cheap retry on `retry_with_ai_fill` |
+| JYR-24 (MEP-20) | Extraction eval set: 30 links with a success-rate script | Decides the model, and is the first live run of Tiers 1 and 2 |
 
-Critical path after that: JYR-32 plan job → JYR-33/34 plan edits and week view → JYR-36 grocery builder → M5 and M6.
+Critical path after that: JYR-33/34 → JYR-33/34 plan edits and week view → JYR-36 grocery builder → M5 and M6.
 
 ## Known gaps (not yet verified or not built)
 
 **Never verified for real**
 - No web screen has been checked in a browser: onboarding, library, recipe editor, pantry, import UI. Tests use mocked clients.
 - No live platform fetch (TikTok, Instagram, Facebook, YouTube, recipe sites). yt-dlp and httpx are mocked.
+- Tier 2 has never run live. yt-dlp audio download, ffmpeg, and faster-whisper are faked in tests, and the whisper model has never been downloaded. The Docker image (ffmpeg, `--extra whisper`) and the compose tmpfs and whisper-cache volume have not been built.
+- AI fill has never called a real model. Its 300 s timeout for a ~4k-token answer on a CPU 3B model is a guess. Users with allergies or a diet may see few AI recipes survive, because an ingredient line that doesn't match the catalog drops the recipe.
 - The llama.cpp server and the Qwen2.5-3B model have never run. LLM fixtures are hand-written. The model choice is unbenchmarked until JYR-24.
 - Sign-in has never run against a real Supabase project.
 
@@ -45,7 +47,7 @@ Critical path after that: JYR-32 plan job → JYR-33/34 plan edits and week view
 **Housekeeping**
 - The Supabase CLI is pinned to 2.122.1 in CI, because CLI v3 rejects the `[inbucket]` block in `supabase/config.toml`. Migrate it to `[local_smtp]` to unpin.
 - `next build` failed once in CI fetching Google Fonts. If it recurs, switch to `next/font/local`.
-- The LLM daily token cap can be overshot by one call.
+- The LLM daily token cap can be overshot by one call. The 4k-token AI fill call makes the overshoot larger.
 - Linear's GitHub integration does not close issues on merge yet. Issues are being marked Done by hand.
 
 ## Setup only the owner can do
