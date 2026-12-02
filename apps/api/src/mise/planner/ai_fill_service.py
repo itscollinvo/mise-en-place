@@ -8,8 +8,10 @@ Intended call sequence for the plan job (JYR-32, not built here):
    again with a context built with `cheap=True`, merge, and re-solve with
    `allow_ai_fill_retry=False`.
 
-The call never raises for model trouble: a failure is reported in `AiFillResult.failure` with
-nothing saved, so the plan can carry on with the library it has. Nothing here commits; the caller
+Model trouble does not raise: an LLM failure is reported in `AiFillResult.failure` with
+nothing saved, so the plan can carry on with the library it has. Any other error (matcher,
+catalog or repo, for example a database error) propagates, and then the caller must roll back its
+transaction: recipes saved before the error are not committed. Nothing here commits; the caller
 owns the transaction. Titles, ingredient names, allergies and diet are never logged.
 """
 
@@ -111,7 +113,9 @@ async def ai_fill(
     matched_ids = {i for ids in matches for i in ids if i is not None}
     catalog_rows = await catalog.catalog(matched_ids) if matched_ids else {}
 
-    survivors, screened = screen(proposals, matches, profile, catalog_rows, existing_titles)
+    survivors, screened = screen(
+        proposals, matches, profile, catalog_rows, existing_titles, ctx.avoid_cuisines
+    )
     for reason, n in screened.items():
         dropped[reason] = dropped.get(reason, 0) + n
 

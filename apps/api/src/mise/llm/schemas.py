@@ -109,8 +109,8 @@ _AI_INGREDIENT: dict[str, Any] = {
     "type": "object",
     "properties": {
         "name": {"type": "string", "minLength": 1, "maxLength": 60},
-        "qty": {"type": ["number", "null"]},
-        "unit": {"type": ["string", "null"]},
+        "qty": {"type": ["number", "null"], "minimum": 0, "maximum": 9999999},
+        "unit": {"type": ["string", "null"], "maxLength": 32},
         "optional": {"type": "boolean"},
     },
     "required": ["name", "qty", "unit", "optional"],
@@ -135,9 +135,9 @@ _AI_RECIPE: dict[str, Any] = {
             "items": {"type": "string", "enum": TEXTURE_TAGS},
         },
         "yields_leftovers": {"type": "boolean"},
-        "leftover_servings": {"type": ["integer", "null"]},
-        "leftover_base_tag": {"type": ["string", "null"]},
-        "consumes_leftover_tag": {"type": ["string", "null"]},
+        "leftover_servings": {"type": ["integer", "null"], "minimum": 1, "maximum": 24},
+        "leftover_base_tag": {"type": ["string", "null"], "maxLength": 40},
+        "consumes_leftover_tag": {"type": ["string", "null"], "maxLength": 40},
         "ingredients": {"type": "array", "minItems": 2, "maxItems": 14, "items": _AI_INGREDIENT},
         "steps": {
             "type": "array",

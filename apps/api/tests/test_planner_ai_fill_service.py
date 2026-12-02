@@ -24,7 +24,7 @@ from mise.planner.ai_fill_service import AiFillResult, ai_fill
 from mise.planner.diet import CatalogIngredient
 from mise.planner.pool import PoolProfile
 from mise.schemas.recipes import RecipeCreate
-from recipe_fakes import FakeCatalogLoader, FakeMatcher, FakeRecipeRepo
+from recipe_fakes import DEFAULT_SOURCE, FakeCatalogLoader, FakeMatcher, FakeRecipeRepo
 from test_planner_ai_fill import CATALOG, CHICKEN, PEANUT, raw_recipe
 
 ME = uuid.UUID("11111111-1111-1111-1111-111111111111")
@@ -51,15 +51,14 @@ class SpyRepo(FakeRecipeRepo):
         super().__init__()
         self.created: list[tuple[RecipeCreate, RecipeSource]] = []
 
-    async def create(  # type: ignore[override]
+    async def create(
         self,
         user_id: uuid.UUID,
         data: RecipeCreate,
         ingredients: list[ResolvedIngredient],
         *,
-        source: RecipeSource | None = None,
+        source: RecipeSource = DEFAULT_SOURCE,
     ) -> Any:
-        source = source or RecipeSource()
         self.created.append((data, source))
         return await super().create(user_id, data, ingredients, source=source)
 
@@ -99,11 +98,12 @@ def run(
     profile: PoolProfile,
     context: AiFillContext | None = None,
     titles: list[str] | None = None,
+    avoid: frozenset[str] = frozenset(),
 ) -> AiFillResult:
     return asyncio.run(
         ai_fill(
             user_id=ME,
-            ctx=context or ctx(),
+            ctx=context or ctx(avoid_cuisines=avoid),
             profile=profile,
             existing_titles=titles or [],
             llm=llm,
@@ -219,3 +219,50 @@ def test_fixture_mode_missing_fixture_is_a_failure(tmp_path: Any) -> None:
     client = LLMClient(Settings(_env_file=None, LLM_MODE="fixture"), fixture_dir=tmp_path)  # type: ignore[call-arg]
     result = run(client, SpyRepo(), PoolProfile(ME))
     assert result.failure == "llm_unavailable"
+
+
+def test_vegetarian_without_allergies_drops_unmatched_line() -> None:
+    repo = SpyRepo()
+    data = {
+        "recipes": [
+            raw_recipe(f"Soup {i}", ingredients=lines("rice", "chicken stock")) for i in range(6)
+        ]
+    }
+    result = run(FakeLLM(data), repo, PoolProfile(ME, diet=frozenset({"vegetarian"})))
+    assert repo.created == [] and result.saved == []
+    assert result.dropped == {"unmatched_with_diet": 6}
+
+
+def test_avoided_cuisine_is_dropped() -> None:
+    repo = SpyRepo()
+    recipes = [raw_recipe(f"Thai {i}", ingredients=lines("rice", "carrot")) for i in range(3)]
+    recipes += [
+        raw_recipe(f"Greek {i}", cuisine="greek", ingredients=lines("rice", "carrot"))
+        for i in range(3)
+    ]
+    result = run(FakeLLM({"recipes": recipes}), repo, PoolProfile(ME), avoid=frozenset({"THAI"}))
+    assert result.dropped == {"avoided_cuisine": 3}
+    assert {d.title for d, _ in repo.created} == {f"Greek {i}" for i in range(3)}
+
+
+def test_ingredient_ids_stay_aligned_after_earlier_drops() -> None:
+    repo = SpyRepo()
+    bad = raw_recipe("Bad", ingredients=lines("rice", "carrot"))
+    bad["ingredients"][0]["qty"] = -1  # invalid for RecipeCreate
+    recipes = [
+        bad,
+        raw_recipe("Dup", ingredients=lines("chicken breast", "salt")),
+        raw_recipe("dup", ingredients=lines("peanut butter", "salt")),
+        raw_recipe("Good", ingredients=lines("carrot", "rice", "salt")),
+        *[raw_recipe(f"Pad {i}", ingredients=lines("rice", "carrot")) for i in range(2)],
+    ]
+    result = run(FakeLLM({"recipes": recipes}), repo, PoolProfile(ME))
+    assert result.dropped == {"invalid": 1, "duplicate": 1}
+    good = next(r for r in result.saved if r.title == "Good")
+    assert [i.ingredient_id for i in good.ingredients] == [
+        EXACT["carrot"],
+        EXACT["rice"],
+        EXACT["salt"],
+    ]
+    dup = next(r for r in result.saved if r.title == "Dup")
+    assert [i.ingredient_id for i in dup.ingredients] == [CHICKEN.id, EXACT["salt"]]

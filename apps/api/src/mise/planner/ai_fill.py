@@ -37,6 +37,8 @@ DropReason = Literal[
     "diet",
     "disliked",
     "too_long",
+    "avoided_cuisine",
+    "unmatched_with_diet",
 ]
 
 # Fixed prefix: keep byte-identical so llama-server reuses its KV cache.
@@ -128,8 +130,13 @@ def build_context(
     )
 
 
+def _clean(text: str) -> str:
+    """One line, no tag-like text: user-derived strings cannot add rules or close a section."""
+    return defuse(" ".join(text.split()))
+
+
 def _csv(values: Iterable[str]) -> str:
-    return ", ".join(defuse(v) for v in sorted(values)) or "none"
+    return ", ".join(_clean(v) for v in sorted(values)) or "none"
 
 
 def build_user_message(ctx: AiFillContext) -> str:
@@ -160,11 +167,11 @@ def build_user_message(ctx: AiFillContext) -> str:
         f"Leftover producers in the library (a recipe may consume these tags): "
         f"{_csv(ctx.leftover_producer_tags)}.",
     ]
-    cuisines = ", ".join(f"{defuse(c)} x{n}" for c, n in sorted(ctx.cuisine_counts.items()))
+    cuisines = ", ".join(f"{_clean(c)} x{n}" for c, n in sorted(ctx.cuisine_counts.items()))
     library = [
         f"Cuisines: {cuisines or 'none'}.",
         "Existing titles (do not repeat): "
-        + ("; ".join(defuse(t[:120]) for t in ctx.existing_titles) or "none")
+        + ("; ".join(_clean(t[:120]) for t in ctx.existing_titles) or "none")
         + ".",
     ]
     return "\n".join(
@@ -258,10 +265,12 @@ def screen(
     profile: PoolProfile,
     catalog: Mapping[uuid.UUID, CatalogIngredient],
     existing_titles: Iterable[str],
+    avoid_cuisines: Iterable[str] = (),
 ) -> tuple[list[tuple[Proposal, list[uuid.UUID | None]]], dict[DropReason, int]]:
     """Keep only proposals that pass the planner's hard filter. `matches[i]` holds one ingredient
     id (or None for an unmatched line) per ingredient line of `proposals[i]`."""
     taken = {_title_key(t) for t in existing_titles}
+    avoided = {_norm_cuisine(c) for c in avoid_cuisines}
     dropped: dict[DropReason, int] = {}
 
     def drop(reason: DropReason) -> None:
@@ -272,6 +281,9 @@ def screen(
         if _title_key(proposal.recipe.title) in taken:
             drop("duplicate")
             continue
+        if _norm_cuisine(proposal.recipe.cuisine) in avoided:
+            drop("avoided_cuisine")
+            continue
         pool_recipe = PoolRecipe(
             uuid.uuid4(), profile.user_id, proposal.recipe.cook_minutes, tuple(ids)
         )
@@ -281,7 +293,10 @@ def screen(
     survivors: list[tuple[Proposal, list[uuid.UUID | None]]] = []
     for proposal, ids, pool_recipe in candidates:
         reason = result.excluded.get(pool_recipe.id)
-        if reason is None:
+        if reason is None and profile.diet and None in ids:
+            # Stricter than build_pool: an unmatched line cannot be checked against a diet.
+            drop("unmatched_with_diet")
+        elif reason is None:
             survivors.append((proposal, ids))
         elif reason == "not_owned":  # cannot happen: the candidate is built for this user
             drop("invalid")

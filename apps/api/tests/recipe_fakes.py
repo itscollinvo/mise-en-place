@@ -17,6 +17,7 @@ from mise.schemas.recipes import (
     StepOut,
 )
 
+DEFAULT_SOURCE = RecipeSource()
 _EPOCH = datetime(2026, 1, 1, tzinfo=UTC)
 
 
@@ -110,9 +111,8 @@ class FakeRecipeRepo:
         data: RecipeCreate,
         ingredients: list[ResolvedIngredient],
         *,
-        source: RecipeSource | None = None,
+        source: RecipeSource = DEFAULT_SOURCE,
     ) -> RecipeOut:
-        source = source or RecipeSource()
         now = self._now()
         recipe = RecipeOut(
             id=uuid.uuid4(),
