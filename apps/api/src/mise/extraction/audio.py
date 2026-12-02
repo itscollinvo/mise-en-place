@@ -8,24 +8,33 @@ put in an exception message or a log line. Tier 2 is best effort: every failure 
 """
 
 import asyncio
+import os
+import shutil
+import signal
 import sys
 import tempfile
 from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import Protocol
 
+from mise.log import get_logger
+
+log = get_logger("mise.audio")
+
+IS_POSIX = os.name == "posix"
 TIER2_MAX_DURATION_SECONDS = 900  # 15 minutes (SSD 4.3)
 AUDIO_MAX_FILESIZE = "30M"
 DOWNLOAD_TIMEOUT_SECONDS = 90.0
 FFMPEG_TIMEOUT_SECONDS = 60.0
 SOCKET_TIMEOUT_SECONDS = 10
+TIER2_SLOT_WAIT_SECONDS = 30.0  # longest a job waits for another Tier 2 job before skipping
 
 
 class AudioUnavailable(Exception):
     """Tier 2 could not produce a transcript. `reason` is a short code, never page or URL text.
 
     Reasons: too_long, unavailable, download_failed, no_audio, ffmpeg_failed, transcribe_failed,
-    timeout, empty.
+    timeout, empty, busy.
     """
 
     def __init__(self, reason: str) -> None:
@@ -102,6 +111,19 @@ def ffmpeg_args(src: Path, dst: Path) -> list[str]:
     ]
 
 
+def _kill(proc: asyncio.subprocess.Process) -> None:
+    """Kill the child, and on POSIX its whole process group (yt-dlp spawns ffmpeg)."""
+    try:
+        if IS_POSIX:
+            os.killpg(  # type: ignore[attr-defined,unused-ignore]
+                proc.pid, getattr(signal, "SIGKILL", signal.SIGTERM)
+            )
+        else:
+            proc.kill()
+    except ProcessLookupError:
+        pass  # already gone
+
+
 async def run_process(args: Sequence[str], timeout: float) -> None:
     """Run a subprocess to completion. Kills and reaps it on timeout, error or cancellation.
 
@@ -114,6 +136,7 @@ async def run_process(args: Sequence[str], timeout: float) -> None:
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.DEVNULL,
+            start_new_session=IS_POSIX,  # own process group, so the whole tree can be killed
         )
     except OSError:  # FileNotFoundError, PermissionError
         raise AudioUnavailable("unavailable") from None
@@ -122,7 +145,7 @@ async def run_process(args: Sequence[str], timeout: float) -> None:
             returncode = await proc.wait()
     except BaseException as exc:
         if proc.returncode is None:
-            proc.kill()
+            _kill(proc)
         # Reap even while being cancelled, so no child outlives the temp dir.
         await asyncio.shield(proc.wait())
         if isinstance(exc, TimeoutError):
@@ -130,6 +153,38 @@ async def run_process(args: Sequence[str], timeout: float) -> None:
         raise
     if returncode != 0:
         raise ProcessFailed
+
+
+# One Tier 2 job at a time: Whisper is CPU heavy, and a thread that outlives its timeout must not
+# overlap the next job. Created lazily so it binds to the running loop (tests use several).
+_slot: asyncio.Semaphore | None = None
+_slot_loop: asyncio.AbstractEventLoop | None = None
+
+
+def _get_slot() -> asyncio.Semaphore:
+    global _slot, _slot_loop
+    loop = asyncio.get_running_loop()
+    if _slot is None or _slot_loop is not loop:
+        _slot, _slot_loop = asyncio.Semaphore(1), loop
+    return _slot
+
+
+def _release_when_idle(slot: asyncio.Semaphore, stt: object) -> None:
+    """Release the slot now, or once the transcriber's executor work has really finished."""
+    work = getattr(stt, "work", None)
+    if work is None or work.done():
+        slot.release()
+        return
+    loop = asyncio.get_running_loop()
+    work.add_done_callback(lambda _f: loop.call_soon_threadsafe(slot.release))
+
+
+def _remove_tree(path: Path) -> None:
+    try:
+        shutil.rmtree(path)
+    except OSError:
+        # Never mask the real outcome. The message carries no path or user data.
+        log.warning("tier2_cleanup_failed")
 
 
 async def transcribe_url(
@@ -140,33 +195,58 @@ async def transcribe_url(
     run: ProcessRunner = run_process,
     tmp_root: Path | None = None,
 ) -> str:
-    """Audio of `url` as text, or AudioUnavailable. The temp dir never outlives the call."""
+    """Audio of `url` as text, or AudioUnavailable. The temp dir never outlives the call.
+
+    Waits up to TIER2_SLOT_WAIT_SECONDS for the Tier 2 slot (not counted in `timeout`), then
+    raises AudioUnavailable("busy"). The slot is held until any Whisper thread has finished.
+    """
+    slot = _get_slot()
     try:
-        async with asyncio.timeout(timeout):
-            with tempfile.TemporaryDirectory(prefix="mise-audio-", dir=tmp_root) as tmp:
-                work = Path(tmp)
-                try:
-                    await run(download_args(url, work), DOWNLOAD_TIMEOUT_SECONDS)
-                except ProcessFailed:
-                    raise AudioUnavailable("download_failed") from None
-                sources = sorted(work.glob("source.*"))
-                if len(sources) != 1:
-                    raise AudioUnavailable("no_audio")
-                wav = work / "audio.wav"
-                try:
-                    await run(ffmpeg_args(sources[0], wav), FFMPEG_TIMEOUT_SECONDS)
-                except ProcessFailed:
-                    raise AudioUnavailable("ffmpeg_failed") from None
-                if not wav.exists():
-                    raise AudioUnavailable("ffmpeg_failed")
-                try:
-                    text = (await stt.transcribe(wav)).strip()
-                except AudioUnavailable:
-                    raise
-                except Exception:
-                    raise AudioUnavailable("transcribe_failed") from None
+        async with asyncio.timeout(TIER2_SLOT_WAIT_SECONDS):
+            await slot.acquire()
     except TimeoutError:
-        raise AudioUnavailable("timeout") from None
+        raise AudioUnavailable("busy") from None
+    try:
+        text = await _transcribe_in_tempdir(url, stt, timeout, run, tmp_root)
+    finally:
+        _release_when_idle(slot, stt)
     if not text:
         raise AudioUnavailable("empty")
     return text
+
+
+async def _transcribe_in_tempdir(
+    url: str, stt: SpeechToText, timeout: float, run: ProcessRunner, tmp_root: Path | None
+) -> str:
+    try:
+        tmp = Path(tempfile.mkdtemp(prefix="mise-audio-", dir=tmp_root))
+    except OSError:
+        raise AudioUnavailable("unavailable") from None
+    try:
+        async with asyncio.timeout(timeout):
+            try:
+                await run(download_args(url, tmp), DOWNLOAD_TIMEOUT_SECONDS)
+            except ProcessFailed:
+                raise AudioUnavailable("download_failed") from None
+            sources = sorted(tmp.glob("source.*"))
+            if len(sources) != 1:
+                raise AudioUnavailable("no_audio")
+            wav = tmp / "audio.wav"
+            try:
+                await run(ffmpeg_args(sources[0], wav), FFMPEG_TIMEOUT_SECONDS)
+            except ProcessFailed:
+                raise AudioUnavailable("ffmpeg_failed") from None
+            if not wav.exists():
+                raise AudioUnavailable("ffmpeg_failed")
+            try:
+                return (await stt.transcribe(wav)).strip()
+            except AudioUnavailable:
+                raise
+            except Exception:
+                raise AudioUnavailable("transcribe_failed") from None
+    except TimeoutError:
+        raise AudioUnavailable("timeout") from None
+    except OSError:
+        raise AudioUnavailable("unavailable") from None
+    finally:
+        _remove_tree(tmp)

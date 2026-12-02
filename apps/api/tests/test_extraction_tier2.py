@@ -16,6 +16,7 @@ from mise.extraction.service import run_import
 from mise.extraction.whisper import get_transcriber
 from mise.jobs.queue import AwaitingInput
 from mise.llm.client import LLMResult
+from mise.llm.errors import LLMBudgetExceeded, LLMSchemaError, LLMTimeout, LLMUnavailable
 from test_extraction_service import URLS, StubLLM, deps, job, run
 
 THIN = "Easy banana pancakes, link in comments!"
@@ -107,6 +108,34 @@ def test_tier2_failure_on_escalation_keeps_the_first_draft() -> None:
     stt = FakeTranscriber(error=AudioUnavailable("ffmpeg_failed"))
     result = run(job(), deps(fetchers=fetchers(RICH), llm=llm, transcriber=stt))
     assert llm.calls == 1 and result["tier"] == 1 and result["needs_tier2"] is True
+
+
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (LLMTimeout("slow"), "transient"),
+        (LLMUnavailable("down"), "transient"),
+        (LLMBudgetExceeded("cap"), "LLM_BUDGET_EXCEEDED"),
+        (LLMSchemaError("bad"), "STRUCTURING_FAILED"),
+    ],
+)
+def test_second_call_model_errors_keep_the_tier1_draft(error: Exception, code: str) -> None:
+    class FailsSecond(ScriptedLLM):
+        async def call(self, **kwargs: Any) -> LLMResult:
+            if self.calls == 1:
+                self.calls += 1
+                raise error
+            return await super().call(**kwargs)
+
+    llm, stt = FailsSecond(INCOMPLETE), FakeTranscriber(SPOKEN)
+    with structlog.testing.capture_logs() as logs:
+        result = run(job(), deps(fetchers=fetchers(RICH), llm=llm, transcriber=stt))
+    assert llm.calls == 2 and len(stt.calls) == 1
+    assert result["tier"] == 1 and result["draft"]["is_recipe_complete"] is False
+    assert result["needs_tier2"] is True
+    failed = [x for x in logs if x["event"] == "tier2_structure_failed"]
+    assert len(failed) == 1 and failed[0]["code"] == code
+    assert SPOKEN not in json.dumps(logs, default=str)
 
 
 def test_not_a_recipe_on_escalation_keeps_the_first_draft() -> None:

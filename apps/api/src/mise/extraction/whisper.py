@@ -8,7 +8,7 @@ only the audio length and segment count.
 import asyncio
 import threading
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -38,6 +38,7 @@ class WhisperTranscriber:
         self._model: Any = None
         self._lock = threading.Lock()
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="whisper")
+        self.work: Future[str] | None = None  # the most recent executor job
 
     def _load_model(self) -> Any:
         with self._lock:
@@ -77,9 +78,11 @@ class WhisperTranscriber:
 
     async def transcribe(self, wav: Path) -> str:
         cancel = threading.Event()
-        loop = asyncio.get_running_loop()
+        # Kept so the caller can tell when the thread has really finished, even after this
+        # coroutine was cancelled (the thread only notices `cancel` between segments).
+        self.work = self._executor.submit(self._transcribe_sync, wav, cancel)
         try:
-            return await loop.run_in_executor(self._executor, self._transcribe_sync, wav, cancel)
+            return await asyncio.wrap_future(self.work)
         finally:
             cancel.set()
 

@@ -5,6 +5,7 @@ import sys
 import threading
 import time
 from collections.abc import Sequence
+from concurrent.futures import Future
 from pathlib import Path
 from typing import Any
 
@@ -207,6 +208,114 @@ def test_missing_binary_is_unavailable() -> None:
     with pytest.raises(AudioUnavailable) as info:
         asyncio.run(run_process(["definitely-not-a-real-binary-xyz"], 5))
     assert info.value.reason == "unavailable"
+
+
+def test_busy_slot_skips_with_busy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(audio, "TIER2_SLOT_WAIT_SECONDS", 0.1)
+
+    async def scenario() -> None:
+        await audio._get_slot().acquire()  # another Tier 2 job is running
+        runner = Runner()
+        with pytest.raises(AudioUnavailable) as info:
+            await transcribe_url(URL, stt=FakeSTT(), timeout=5, run=runner, tmp_root=tmp_path)
+        assert info.value.reason == "busy" and runner.calls == []
+
+    asyncio.run(scenario())
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_slot_is_held_until_the_abandoned_thread_finishes(tmp_path: Path) -> None:
+    class ThreadedSTT:
+        """Like Whisper: a timed-out await leaves `work` running in a thread."""
+
+        def __init__(self) -> None:
+            self.work: Future[str] = Future()
+            self.work.set_running_or_notify_cancel()  # a running thread cannot be cancelled
+
+        async def transcribe(self, wav: Path) -> str:
+            return await asyncio.wrap_future(self.work)  # never finishes by itself
+
+    async def scenario() -> None:
+        stt = ThreadedSTT()
+        with pytest.raises(AudioUnavailable) as info:
+            await transcribe_url(URL, stt=stt, timeout=0.2, run=Runner(), tmp_root=tmp_path)
+        assert info.value.reason == "timeout"
+        slot = audio._get_slot()
+        assert slot.locked()  # the thread still runs, so no new job may start
+        stt.work.set_result("late")  # the thread finishes (from another thread in real life)
+        await asyncio.sleep(0.05)
+        assert not slot.locked()
+
+    asyncio.run(scenario())
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_slot_is_released_after_every_outcome(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        with pytest.raises(AudioUnavailable):
+            await transcribe_url(
+                URL, stt=FakeSTT(), timeout=5, run=Runner(fail="download"), tmp_root=tmp_path
+            )
+        assert not audio._get_slot().locked()
+        text = await transcribe_url(URL, stt=FakeSTT(), timeout=5, run=Runner(), tmp_root=tmp_path)
+        assert text == "hello world" and not audio._get_slot().locked()
+
+    asyncio.run(scenario())
+
+
+def test_oserror_creating_the_temp_dir_is_unavailable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full(*args: Any, **kwargs: Any) -> str:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(audio.tempfile, "mkdtemp", full)
+    with pytest.raises(AudioUnavailable) as info:
+        run_transcribe(Runner(), FakeSTT(), tmp_path)
+    assert info.value.reason == "unavailable"
+
+
+def test_oserror_while_working_is_unavailable_and_cleans_up(tmp_path: Path) -> None:
+    class Disk(Runner):
+        async def __call__(self, args: Sequence[str], timeout: float) -> None:
+            await super().__call__(args, timeout)
+            if "ffmpeg" in self.calls:
+                raise OSError(28, "No space left on device")
+
+    with pytest.raises(AudioUnavailable) as info:
+        run_transcribe(Disk(), FakeSTT(), tmp_path)
+    assert info.value.reason == "unavailable" and list(tmp_path.iterdir()) == []
+
+
+def test_cleanup_failure_does_not_mask_the_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(path: Any) -> None:
+        raise PermissionError("locked")
+
+    monkeypatch.setattr(audio.shutil, "rmtree", broken)
+    assert run_transcribe(Runner(), FakeSTT(), tmp_path) == "hello world"
+    with pytest.raises(AudioUnavailable) as info:
+        run_transcribe(Runner(fail="ffmpeg"), FakeSTT(), tmp_path)
+    assert info.value.reason == "ffmpeg_failed"
+
+
+def test_kill_takes_down_the_process_group_on_posix(monkeypatch: pytest.MonkeyPatch) -> None:
+    killed: list[tuple[int, int]] = []
+
+    class Proc:
+        pid = 4242
+
+        def kill(self) -> None:
+            killed.append((self.pid, -1))
+
+    monkeypatch.setattr(audio, "IS_POSIX", True)
+    monkeypatch.setattr(audio.os, "killpg", lambda p, s: killed.append((p, int(s))), raising=False)
+    audio._kill(Proc())  # type: ignore[arg-type]
+    assert [pid for pid, _ in killed] == [4242] and killed[0][1] != -1
+    monkeypatch.setattr(audio, "IS_POSIX", False)
+    audio._kill(Proc())  # type: ignore[arg-type]
+    assert killed[-1] == (4242, -1)
 
 
 def test_module_constants_match_the_spec() -> None:

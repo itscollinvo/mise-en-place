@@ -343,14 +343,20 @@ async def run_extraction(job: Job, deps: ExtractionDeps) -> dict[str, Any]:
         # Enough text but an incomplete recipe: escalate with the audio (SSD 4.3).
         audio_text = await try_tier2(deps, target.url, target.platform)
         if audio_text:
-            second = await structure_video(
-                deps,
-                job.user_id,
-                platform=target.platform,
-                title=meta.title,
-                caption=caption,
-                transcript=audio_text,
-            )
+            try:
+                second = await structure_video(
+                    deps,
+                    job.user_id,
+                    platform=target.platform,
+                    title=meta.title,
+                    caption=caption,
+                    transcript=audio_text,
+                )
+            except (TransientJobError, SourceError) as exc:
+                # The Tier 1 draft is already good enough to keep; do not retry the whole job.
+                code = exc.code if isinstance(exc, SourceError) else "transient"
+                log.info("tier2_structure_failed", platform=target.platform, code=code)
+                second = None
             if second is None:
                 audio_text = None  # keep the Tier 1 draft
             else:
