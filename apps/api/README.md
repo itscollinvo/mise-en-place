@@ -404,3 +404,14 @@ the default, so optional), `cache_prompt` (request field, default true) and sche
 `prompt_tokens` and `completion_tokens`. Not verified: running a live server (none here), and
 flags such as `-c` or `--cache-reuse`, which are tuning options. The `models/` directory is
 gitignored; download the GGUF yourself.
+
+## Extraction eval
+
+`mise.evals` measures extraction success rate, ingredient F1 and timing against a hand-labelled set of
+links, to choose the model size (JYR-24). It runs the real import flow with no database and writes
+results under `docs/evals/`. Setup, labelling rules, commands and metric definitions are in
+[docs/evals/README.md](../../docs/evals/README.md). Quick check of the dataset:
+
+```bash
+uv run python -m mise.evals.extraction validate
+```
