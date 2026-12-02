@@ -56,6 +56,7 @@ class UsageCounter(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
     day: Mapped[date] = mapped_column(Date, primary_key=True)
     imports: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    plan_generations: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     llm_input_tokens: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     llm_output_tokens: Mapped[int] = mapped_column(Integer, server_default=text("0"))
 
@@ -203,3 +204,50 @@ class UserPriceOverride(Base):
     package_unit: Mapped[str | None] = mapped_column(Text)
     store_label: Mapped[str | None] = mapped_column(Text)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+_plan_status = ENUM(
+    "draft", "generating", "ready", "active", "archived", "infeasible",
+    name="plan_status", create_type=False,
+)  # fmt: skip
+
+
+class MealPlan(Base):
+    __tablename__ = "meal_plans"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    week_start: Mapped[date] = mapped_column(Date)
+    budget_cents: Mapped[int | None] = mapped_column(Integer)
+    total_est_cents: Mapped[int | None] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(_plan_status, server_default=text("'draft'"))
+    solver: Mapped[str | None] = mapped_column(Text)
+    relaxed_constraints: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default=text("'{}'"))
+    explanation: Mapped[str | None] = mapped_column(Text)
+    variety_score: Mapped[float | None] = mapped_column(Float)
+    job_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    notes_source: Mapped[str | None] = mapped_column(Text)
+    infeasible_reason: Mapped[str | None] = mapped_column(Text)
+    min_feasible_budget_cents: Mapped[int | None] = mapped_column(Integer)
+    feasible_budget_cents: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class PlanMeal(Base):
+    __tablename__ = "plan_meals"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    plan_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    day: Mapped[int] = mapped_column(SmallInteger)
+    slot: Mapped[str] = mapped_column(Text, server_default=text("'dinner'"))
+    recipe_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    servings: Mapped[int | None] = mapped_column(SmallInteger)
+    is_leftover_of: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    transformation_note: Mapped[str | None] = mapped_column(Text)
+    est_cost_cents: Mapped[int | None] = mapped_column(Integer)
+    locked: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))

@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     LLM_TIMEOUT_SECONDS: float = 90.0
     LLM_RECORD_FIXTURES: bool = False
     IMPORTS_PER_DAY: int = 15
+    PLAN_GENERATIONS_PER_DAY: int = 10
     # Tier 2 audio transcription (SSD 4.3). Needs the `whisper` extra and ffmpeg on the host.
     TIER2_ENABLED: bool = True
     TIER2_TIMEOUT_SECONDS: float = 180.0
