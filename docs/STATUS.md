@@ -1,6 +1,6 @@
 # Mise en Place: Project Status
 
-**As of:** 2026-12-01 · `master` at the merge of PRs #46 and #47.
+**As of:** 2026-12-02 · `master` at the merge of PR #48. JYR-31, JYR-21, and JYR-32 are Done; JYR-24 is In Progress (owner steps below).
 
 This is the handoff page. Start a new work session here, then check Linear (project "Mise en Place", team `JYR`) for the live state. Issue IDs map as `MEP-n` (docs/BACKLOG.md) = `JYR-(n+4)` (Linear).
 
@@ -28,7 +28,12 @@ This is the handoff page. Start a new work session here, then check Linear (proj
 
 Critical path: JYR-33/34 → JYR-35 → JYR-36/37 → M5 UI → M6.
 
-**JYR-24 owner steps** (the harness is merged; see `docs/evals/README.md`): collect 30 public links and hand-label the ingredients in `docs/evals/links.toml`, run the 1.5B, 3B, and 7B models on the VM, run `compare`, and commit the results and the decision.
+**JYR-24 owner steps** (the harness is merged; see `docs/evals/README.md`):
+1. Collect 30 public links (8 TikTok, 8 Instagram, 8 YouTube, 6 Facebook; about 3 non-recipes; a mix with and without captions).
+2. Hand-label each link's ingredients in `docs/evals/links.toml` (`|` for synonyms), set `status = "verified"`, and check with `uv run python -m mise.evals.extraction validate`.
+3. On the VM: install ffmpeg, `uv sync --frozen --extra whisper`, and download the Qwen2.5 1.5B, 3B, and 7B instruct Q4_K_M GGUFs.
+4. For each model: `llama-server -m <gguf> --port 8080 --parallel 1`, then `run --label <name> --params-b <n> --host-label vm`.
+5. `compare ../../docs/evals/results/*.json` (exit 0 = a pick, 3 = no model qualifies). Commit the results and the decision file.
 
 ## Known gaps (not yet verified or not built)
 
@@ -66,6 +71,19 @@ These need accounts or credentials and are not in the repo:
 3. Vercel (web), Oracle Cloud Always Free VM (API, worker, LLM), DuckDNS subdomain (HTTPS). Needed for JYR-43.
 4. GitHub Actions secrets for deploy: Supabase access token, DB password, project ref, VM SSH deploy key.
 5. Confirm the Linear GitHub app has access to `itscollinvo/mise-en-place`.
+
+## Starting a new thread
+
+Suggested kickoff prompt:
+
+> Mise en Place: read docs/STATUS.md, then continue with the next unblocked Linear issues (JYR-33 and JYR-34). Use Opus (medium effort) for planning and Sonnet for coding and review. Ask before merging.
+
+Notes for the next session:
+- Check Linear first: issues don't auto-close, so the state there may lag merged PRs.
+- `master` moves under open PRs. Run `gh pr update-branch <n>` and wait for CI before merging.
+- On Windows, `python` is not on PATH. Use `uv run` in `apps/api`, or `apps/api/.venv/Scripts/python.exe`.
+- Old agent worktrees under `.claude/worktrees/` and `~/.t3/worktrees/mise-en-place/` are all merged and can be removed (`git worktree remove <path>`).
+- Long Sonnet coding agents can stall on the 600 s watchdog. Check the worktree and resume the agent with SendMessage rather than restarting.
 
 ## Working agreements
 
