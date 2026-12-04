@@ -1,6 +1,148 @@
 {
   "components": {
     "schemas": {
+      "AlternativeDependent": {
+        "description": "The dinner after the swapped one, when it reused the swapped dinner's leftovers and was\nnot locked: it is re-solved together with the swap. This is the best week found while listing;\nthe swap solves again and may pick an equally good different dinner here.",
+        "properties": {
+          "day": {
+            "title": "Day",
+            "type": "integer"
+          },
+          "recipe_id": {
+            "format": "uuid",
+            "title": "Recipe Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "day",
+          "recipe_id",
+          "title"
+        ],
+        "title": "AlternativeDependent",
+        "type": "object"
+      },
+      "AlternativeOut": {
+        "properties": {
+          "cook_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cook Minutes"
+          },
+          "cost_delta_cents": {
+            "title": "Cost Delta Cents",
+            "type": "integer"
+          },
+          "cuisine": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cuisine"
+          },
+          "dependent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AlternativeDependent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "image_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Path"
+          },
+          "recipe_id": {
+            "format": "uuid",
+            "title": "Recipe Id",
+            "type": "string"
+          },
+          "relaxed_constraints": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Relaxed Constraints",
+            "type": "array"
+          },
+          "source_type": {
+            "title": "Source Type",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "total_est_cents": {
+            "title": "Total Est Cents",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "recipe_id",
+          "title",
+          "cuisine",
+          "source_type",
+          "image_path",
+          "cook_minutes",
+          "total_est_cents",
+          "cost_delta_cents",
+          "relaxed_constraints",
+          "dependent"
+        ],
+        "title": "AlternativeOut",
+        "type": "object"
+      },
+      "AlternativesOut": {
+        "properties": {
+          "alternatives": {
+            "items": {
+              "$ref": "#/components/schemas/AlternativeOut"
+            },
+            "title": "Alternatives",
+            "type": "array"
+          },
+          "meal_id": {
+            "format": "uuid",
+            "title": "Meal Id",
+            "type": "string"
+          },
+          "plan_updated_at": {
+            "format": "date-time",
+            "title": "Plan Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "meal_id",
+          "plan_updated_at",
+          "alternatives"
+        ],
+        "title": "AlternativesOut",
+        "type": "object"
+      },
       "ConfirmJobOut": {
         "properties": {
           "recipe_id": {
@@ -710,6 +852,32 @@
         "title": "Me",
         "type": "object"
       },
+      "MealLockIn": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Updated At"
+          },
+          "locked": {
+            "title": "Locked",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "locked"
+        ],
+        "title": "MealLockIn",
+        "type": "object"
+      },
       "PantryItemIn": {
         "additionalProperties": false,
         "properties": {
@@ -1191,6 +1359,16 @@
             ],
             "title": "Notes Source"
           },
+          "regeneration": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RegenerationOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "relaxed_constraints": {
             "items": {
               "type": "string"
@@ -1385,6 +1563,16 @@
               }
             ],
             "title": "Notes Source"
+          },
+          "regeneration": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RegenerationOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "relaxed_constraints": {
             "items": {
@@ -2799,6 +2987,72 @@
         "title": "RecipeSummary",
         "type": "object"
       },
+      "RegenerateAccepted": {
+        "properties": {
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "plan_id": {
+            "format": "uuid",
+            "title": "Plan Id",
+            "type": "string"
+          },
+          "status": {
+            "const": "regenerating",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "plan_id",
+          "job_id",
+          "status"
+        ],
+        "title": "RegenerateAccepted",
+        "type": "object"
+      },
+      "RegenerationOut": {
+        "description": "The last whole-week regeneration of a ready plan, until the next edit clears it.\nEverything but `running` and `applied` means the plan was left unchanged.",
+        "properties": {
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "status": {
+            "enum": [
+              "running",
+              "applied",
+              "infeasible",
+              "locked_ineligible",
+              "stale",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "status",
+          "message"
+        ],
+        "title": "RegenerationOut",
+        "type": "object"
+      },
       "StepIn": {
         "properties": {
           "text": {
@@ -2868,6 +3122,33 @@
           "timer_seconds"
         ],
         "title": "StepOut",
+        "type": "object"
+      },
+      "SwapIn": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Updated At"
+          },
+          "recipe_id": {
+            "format": "uuid",
+            "title": "Recipe Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "recipe_id"
+        ],
+        "title": "SwapIn",
         "type": "object"
       },
       "TextImportRequest": {
@@ -3583,6 +3864,252 @@
           }
         ],
         "summary": "Get Plan",
+        "tags": [
+          "plans"
+        ]
+      }
+    },
+    "/v1/plans/{plan_id}/meals/{meal_id}": {
+      "patch": {
+        "description": "Lock or unlock a dinner. A locked dinner is kept by regeneration and cannot be swapped.",
+        "operationId": "updatePlanMeal",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Plan Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "meal_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Meal Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MealLockIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Meal",
+        "tags": [
+          "plans"
+        ]
+      }
+    },
+    "/v1/plans/{plan_id}/meals/{meal_id}/alternatives": {
+      "get": {
+        "description": "Up to three recipes that can replace this dinner and keep the week within budget and\nrules, best first. Uses cached prices and no model call; the answer may be empty.",
+        "operationId": "listMealAlternatives",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Plan Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "meal_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Meal Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlternativesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Alternatives",
+        "tags": [
+          "plans"
+        ]
+      }
+    },
+    "/v1/plans/{plan_id}/meals/{meal_id}/swap": {
+      "post": {
+        "description": "Replace this dinner. An unlocked leftover dinner that depended on it is re-solved, and the\nplan's costs and explanation are recomputed; the other dinners stay.",
+        "operationId": "swapPlanMeal",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Plan Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "meal_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Meal Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SwapIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Swap Meal",
+        "tags": [
+          "plans"
+        ]
+      }
+    },
+    "/v1/plans/{plan_id}/regenerate": {
+      "post": {
+        "description": "Rebuild the whole week in the background, keeping the locked dinners. Counts toward the\ndaily plan limit; a rebuild already queued or running is returned as is and costs nothing.\nIf the rebuild fails or finds no week, the current plan stays and `regeneration` says why.",
+        "operationId": "regeneratePlan",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Plan Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegenerateAccepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Regenerate Plan",
         "tags": [
           "plans"
         ]

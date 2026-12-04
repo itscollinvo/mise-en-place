@@ -2,6 +2,10 @@
 
 `failed` is not a stored status: a plan whose job failed is still `generating` in the database,
 and the read path reports it as `failed` (see `plan_status`).
+
+A ready plan can be edited in place (JYR-33): lock or unlock a dinner, list alternatives, swap,
+or regenerate the week in the background. A regeneration never replaces the plan on failure:
+the plan stays as it was and `regeneration` says what happened.
 """
 
 import uuid
@@ -16,6 +20,9 @@ if TYPE_CHECKING:
 PlanStatus = Literal["generating", "ready", "active", "archived", "infeasible", "failed"]
 InfeasibleReason = Literal["too_few_recipes", "over_budget", "no_solution"]
 NotesSource = Literal["llm", "template"]
+RegenerationStatus = Literal[
+    "running", "applied", "infeasible", "locked_ineligible", "stale", "failed"
+]
 
 PLAN_FAILED_CODE = "PLAN_FAILED"
 PLAN_FAILED_MESSAGE = "We couldn't build this plan. Try again."
@@ -68,6 +75,15 @@ class PlanMealOut(BaseModel):
     locked: bool
 
 
+class RegenerationOut(BaseModel):
+    """The last whole-week regeneration of a ready plan, until the next edit clears it.
+    Everything but `running` and `applied` means the plan was left unchanged."""
+
+    job_id: uuid.UUID
+    status: RegenerationStatus
+    message: str | None
+
+
 class PlanSummary(BaseModel):
     id: uuid.UUID
     week_start: date
@@ -85,11 +101,97 @@ class PlanSummary(BaseModel):
     error_code: str | None
     error: str | None
     created_at: datetime
+    # The plan's version: it changes on every edit. Send it back as `expected_updated_at` to
+    # make an edit fail with 409 `plan_stale` if the plan changed since it was read.
     updated_at: datetime
+    regeneration: RegenerationOut | None = None
 
 
 class PlanOut(PlanSummary):
     meals: list[PlanMealOut]
+
+
+class MealLockIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    locked: bool
+    expected_updated_at: datetime | None = None
+
+
+class SwapIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    recipe_id: uuid.UUID
+    expected_updated_at: datetime | None = None
+
+
+class AlternativeDependent(BaseModel):
+    """The dinner after the swapped one, when it reused the swapped dinner's leftovers and was
+    not locked: it is re-solved together with the swap. This is the best week found while listing;
+    the swap solves again and may pick an equally good different dinner here."""
+
+    day: int
+    recipe_id: uuid.UUID
+    title: str
+
+
+class AlternativeOut(BaseModel):
+    recipe_id: uuid.UUID
+    title: str
+    cuisine: str | None
+    source_type: str
+    image_path: str | None
+    cook_minutes: int | None
+    total_est_cents: int  # the whole plan's estimate after this swap
+    cost_delta_cents: int  # total_est_cents minus the plan's current estimate
+    relaxed_constraints: list[str]
+    dependent: AlternativeDependent | None
+
+
+class AlternativesOut(BaseModel):
+    meal_id: uuid.UUID
+    plan_updated_at: datetime  # the version these were computed from
+    alternatives: list[AlternativeOut]  # up to three, best first; empty when none fit
+
+
+class RegenerateAccepted(BaseModel):
+    plan_id: uuid.UUID
+    job_id: uuid.UUID
+    status: Literal["regenerating"]
+
+
+REGENERATION_MESSAGES: dict[str, str | None] = {
+    "running": None,
+    "applied": None,
+    "infeasible": (
+        "We couldn't build a new week within your budget and rules. Your plan is unchanged."
+    ),
+    "locked_ineligible": (
+        "A locked dinner no longer fits your profile or can't be priced. "
+        "Unlock it and try again. Your plan is unchanged."
+    ),
+    "stale": "Your plan or profile changed while we rebuilt it, so we kept the plan as it was.",
+    "failed": "We couldn't rebuild this plan. Your plan is unchanged.",
+}
+
+
+_JOB_OUTCOMES = frozenset({"applied", "infeasible", "locked_ineligible", "stale"})
+
+
+def regeneration_out(row: "PlanRow") -> RegenerationOut | None:
+    if row.job_mode != "regenerate" or row.job_id is None or row.status not in ("ready", "active"):
+        return None
+    status: RegenerationStatus
+    if row.job_status in ("queued", "running"):
+        status = "running"
+    elif row.job_status in ("failed", "cancelled"):
+        status = "failed"
+    elif row.job_status == "succeeded":
+        outcome = row.job_outcome
+        status = outcome if outcome in _JOB_OUTCOMES else "applied"  # type: ignore[assignment]
+    else:
+        return None
+    return RegenerationOut(job_id=row.job_id, status=status, message=REGENERATION_MESSAGES[status])
 
 
 def plan_status(row: "PlanRow") -> PlanStatus:
@@ -129,6 +231,7 @@ def plan_summary_fields(row: "PlanRow") -> dict[str, object]:
         "error": PLAN_FAILED_MESSAGE if failed else None,
         "created_at": row.created_at,
         "updated_at": row.updated_at,
+        "regeneration": regeneration_out(row),
     }
 
 

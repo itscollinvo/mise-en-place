@@ -57,8 +57,22 @@ class RelaxedConstraint(StrEnum):
 
 @dataclass(frozen=True)
 class LockedMeal:
+    """A day whose recipe is fixed. By default the day also cooks fresh (no leftovers in).
+
+    `leftover_of` fixes the producer recipe on the previous day. The other two flags are
+    exclusive with it and with each other: `reuses_leftover` requires leftovers from whichever
+    producer the previous day ends up with (a locked dependent whose producer is being
+    replaced), and `leftover_free` fixes the recipe only and leaves the leftover link open.
+    """
+
     recipe_id: uuid.UUID
     leftover_of: uuid.UUID | None = None  # Producer recipe ID, on the previous day.
+    reuses_leftover: bool = False
+    leftover_free: bool = False
+
+    def __post_init__(self) -> None:
+        if (self.leftover_of is not None) + self.reuses_leftover + self.leftover_free > 1:
+            raise ValueError("a locked meal takes at most one leftover rule")
 
 
 @dataclass(frozen=True)
@@ -101,6 +115,7 @@ class _Week:
     household_size: int
     budget_cents: int
     locked: Mapping[int, LockedMeal]
+    forbidden: Mapping[int, frozenset[uuid.UUID]]
     staples_allowance_cents: int
     perishable: frozenset[uuid.UUID]
     liked_cuisines: frozenset[str]
@@ -133,6 +148,7 @@ def _make_schedule(
     model: cp_model.CpModel,
     candidates: Sequence[_Candidate],
     locked: Mapping[int, LockedMeal],
+    forbidden: Mapping[int, frozenset[uuid.UUID]],
 ) -> tuple[
     list[list[cp_model.IntVar]],
     list[cp_model.IntVar],
@@ -177,6 +193,10 @@ def _make_schedule(
                 model.add(sum(modes) <= dinner)
 
     by_id = {c.recipe.id: r for r, c in enumerate(candidates)}
+    for day, recipe_ids in forbidden.items():
+        for recipe_id in recipe_ids:
+            if (banned := by_id.get(recipe_id)) is not None:
+                model.add(scheduled[day][banned] == 0)
     for day, lock in locked.items():
         locked_r = by_id.get(lock.recipe_id)
         if locked_r is None:
@@ -184,7 +204,14 @@ def _make_schedule(
             continue
         model.add(scheduled[day][locked_r] == 1)
         incoming = reused.get((day, locked_r))
-        if lock.leftover_of is None:
+        if lock.leftover_free:
+            continue
+        if lock.reuses_leftover:
+            if incoming is None:
+                model.add_bool_or([])
+            else:
+                model.add(incoming == 1)
+        elif lock.leftover_of is None:
             if incoming is not None:
                 model.add(incoming == 0)
         else:
@@ -326,6 +353,7 @@ def solve_week(
     perishable: frozenset[uuid.UUID] = frozenset(),
     liked_cuisines: frozenset[str] = frozenset(),
     locked: Mapping[int, LockedMeal] | None = None,
+    forbidden: Mapping[int, frozenset[uuid.UUID]] | None = None,
     staples_allowance_cents: int = STAPLES_ALLOWANCE_CENTS,
     weights: PlannerWeights = DEFAULT_WEIGHTS,
     time_limit_seconds: float = 5.0,
@@ -347,13 +375,18 @@ def solve_week(
     result requests a retry, run AI-fill, apply the same hard filters, refresh prices, and
     call again with the updated pool and allow_ai_fill_retry=False. The household, budget,
     and locked meals should be carried through the retry.
+
+    `forbidden` maps a day to recipes that may not be cooked that day (the plan edits use it to
+    list one alternative after another). The greedy fallback cannot honor a locked meal that
+    `reuses_leftover` and gives up on it.
     """
     if household_size < 1 or min(budget_cents, staples_allowance_cents) < 0:
         raise ValueError("invalid household size, budget, or staples allowance")
     if time_limit_seconds <= 0:
         raise ValueError("time_limit_seconds must be positive")
     locked = {} if locked is None else locked
-    if any(day not in range(DAYS) for day in locked):
+    forbidden = {} if forbidden is None else forbidden
+    if any(day not in range(DAYS) for day in (*locked, *forbidden)):
         raise ValueError("locked day must be between 0 and 6")
 
     supplies = supplies_for(catalog, quotes, pantry)
@@ -390,6 +423,7 @@ def solve_week(
         household_size=household_size,
         budget_cents=budget_cents,
         locked=locked,
+        forbidden={day: frozenset(ids) for day, ids in forbidden.items()},
         staples_allowance_cents=staples_allowance_cents,
         perishable=perishable,
         liked_cuisines=frozenset(_tag(value) for value in liked_cuisines) - {""},
@@ -471,7 +505,9 @@ def _solve_cp(week: _Week, rules: _VarietyRules, *, minimize_cost: bool = False)
         return empty
 
     model = cp_model.CpModel()
-    scheduled, selected, batch_vars, reused = _make_schedule(model, candidates, week.locked)
+    scheduled, selected, batch_vars, reused = _make_schedule(
+        model, candidates, week.locked, week.forbidden
+    )
     variety = _variety(model, [c.recipe for c in candidates], scheduled, selected, rules)
     needs, costs, ingredient_scores = _grocery_model(
         model, candidates, selected, batch_vars, week.supplies, week.perishable, weights
@@ -552,6 +588,8 @@ def _greedy_locks(
 ) -> dict[int, uuid.UUID] | None:
     fixed = {day: lock.recipe_id for day, lock in week.locked.items()}
     for day, lock in week.locked.items():
+        if lock.reuses_leftover:
+            return None  # the producer is not known yet
         if lock.leftover_of is None:
             continue
         producer = candidates.get(lock.leftover_of)
@@ -688,6 +726,8 @@ def _solve_greedy(week: _Week, rules: _VarietyRules) -> WeekSolution | None:
         slots = DAYS - len(schedule) - 1
         best: tuple[int, int, uuid.UUID, bool, Counter[uuid.UUID], int] | None = None
         for rid, candidate in remaining.items():
+            if rid in week.forbidden.get(day, ()):
+                continue
             cuisine = cuisines[rid]
             added_repeats = sum(
                 bool(cuisine) and cuisine == cuisines[neighbor]

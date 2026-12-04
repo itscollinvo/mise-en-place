@@ -515,3 +515,110 @@ def test_greedy_only_upgrades_an_optional_leftover_batch_when_affordable(monkeyp
         assert result.total_cost_cents == budget
         assert result.meals[0].servings == batch_size
         assert result.meals[1].leftover_from_day == source_day
+
+
+# --- plan edits (JYR-33): forbidden recipes and the two extra lock modes ---
+
+
+def _leftover_week():
+    """Seven dinners that must all be used; 0 produces "dough", 1 and 7 consume it."""
+    recipes = [
+        recipe(
+            0,
+            ingredients=[line(qty="200")],
+            yields_leftovers=True,
+            leftover_servings=2,
+            leftover_base_tag="dough",
+        ),
+        recipe(1, ingredients=[line(qty="100")], consumes_leftover_tag="dough"),
+        *[recipe(i, ingredients=[line(qty="100")]) for i in range(2, 7)],
+        recipe(7, ingredients=[line(qty="100")], consumes_leftover_tag="dough"),
+        recipe(
+            8,
+            ingredients=[line(qty="200")],
+            yields_leftovers=True,
+            leftover_servings=2,
+            leftover_base_tag="dough",
+        ),
+    ]
+    return recipes, Scenario(recipes, {FLOUR: quote()})
+
+
+def test_forbidden_recipes_are_kept_off_that_day_only():
+    recipes = [recipe(i, ingredients=[line(qty="100")]) for i in range(9)]
+    scenario = Scenario(recipes, {FLOUR: quote()})
+    free = scenario.solve(5000)
+    assert_week(free, recipes)
+    first = free.meals[3].recipe_id
+    again = scenario.solve(5000, forbidden={3: frozenset({first})})
+    assert_week(again, recipes)
+    assert again.meals[3].recipe_id != first
+    with pytest.raises(ValueError, match="between 0 and 6"):
+        scenario.solve(5000, forbidden={7: frozenset({first})})
+
+
+def test_forbidding_every_recipe_that_fits_a_locked_week_is_infeasible():
+    recipes = [recipe(i, ingredients=[line(qty="100")]) for i in range(7)]
+    scenario = Scenario(recipes, {FLOUR: quote()})
+    locks = {d: LockedMeal(r.id) for d, r in enumerate(recipes) if d != 2}
+    assert scenario.solve(5000, locked=locks).meals[2].recipe_id == recipes[2].id
+    blocked = scenario.solve(5000, locked=locks, forbidden={2: frozenset({recipes[2].id})})
+    assert not blocked.meals and blocked.status == SolveStatus.INFEASIBLE
+
+
+def test_leftover_free_lock_fixes_the_recipe_and_leaves_the_link_open():
+    recipes, scenario = _leftover_week()
+    # Day 0 and day 1 are fixed; the link between them is the solver's choice (it takes it).
+    locks = {
+        0: LockedMeal(recipes[0].id, leftover_free=True),
+        1: LockedMeal(recipes[1].id, leftover_free=True),
+    }
+    linked = scenario.solve(5000, locked=locks)
+    assert_week(linked, recipes)
+    assert linked.meals[1].recipe_id == recipes[1].id
+    assert linked.meals[1].leftover_from_day == 0 and linked.meals[0].servings == 4
+    # The default lock on a consumer forbids the link; leftover_free does not.
+    fresh = scenario.solve(5000, locked={1: LockedMeal(recipes[1].id)})
+    assert fresh.meals[1].leftover_from_day is None
+
+
+def test_reuses_leftover_lock_needs_a_producer_the_day_before():
+    recipes, scenario = _leftover_week()
+    locks = {1: LockedMeal(recipes[1].id, reuses_leftover=True)}
+    solution = scenario.solve(5000, locked=locks)
+    assert_week(solution, recipes)
+    assert solution.meals[1].leftover_from_day == 0
+    # With every producer forbidden on day 0, the locked dependent cannot be served.
+    banned = frozenset({recipes[0].id, recipes[8].id})
+    assert not scenario.solve(5000, locked=locks, forbidden={0: banned}).meals
+    # Nothing can feed day 0.
+    assert not scenario.solve(
+        5000, locked={0: LockedMeal(recipes[1].id, reuses_leftover=True)}
+    ).meals
+
+
+def test_a_locked_meal_takes_at_most_one_leftover_rule():
+    rid = UUID(int=5)
+    with pytest.raises(ValueError, match="at most one"):
+        LockedMeal(rid, leftover_of=UUID(int=6), reuses_leftover=True)
+    with pytest.raises(ValueError, match="at most one"):
+        LockedMeal(rid, reuses_leftover=True, leftover_free=True)
+
+
+def test_greedy_honors_forbidden_and_gives_up_on_reuses_leftover(monkeypatch):
+    monkeypatch.setattr(cp_model.CpSolver, "solve", lambda self, model: cp_model.UNKNOWN)
+    recipes = [recipe(i, ingredients=[line(qty="100")]) for i in range(9)]
+    scenario = Scenario(recipes, {FLOUR: quote()})
+    locks = {d: LockedMeal(recipes[d].id) for d in range(7) if d != 3}
+    free = scenario.solve(5000, recover=True, locked=locks)
+    assert free.solver == SolverKind.GREEDY
+    first = free.meals[3].recipe_id
+    again = scenario.solve(5000, recover=True, locked=locks, forbidden={3: frozenset({first})})
+    assert again.solver == SolverKind.GREEDY and again.meals[3].recipe_id != first
+    assert_week(again, recipes)
+
+    chain, chain_scenario = _leftover_week()
+    gave_up = chain_scenario.solve(
+        5000, recover=True, locked={1: LockedMeal(chain[1].id, reuses_leftover=True)}
+    )
+    assert not gave_up.meals

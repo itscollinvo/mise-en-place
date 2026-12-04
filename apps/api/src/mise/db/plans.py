@@ -4,11 +4,17 @@ query filters on the owner's user_id.
 A plan is created `generating` together with its `generate_plan` job in one transaction. The
 worker later fills it in one transaction (`save_ready` / `save_infeasible`). Callers commit,
 except where noted (the quota methods commit like the import quota does).
+
+Plan edits (JYR-33) change a `ready` or `active` plan in place. Every edit transaction locks the
+user's profile row and then the plan row, so edits, regeneration starts and the regeneration
+write run one at a time. `meal_plans.updated_at` is the plan's version: every edit sets it to
+`clock_timestamp()`, and a write that was computed from an older read fails with
+`PlanEditError("stale")` instead of overwriting newer work.
 """
 
 import json
 import uuid
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Annotated, Any, Protocol
@@ -21,6 +27,18 @@ from mise.db.session import get_session
 
 KIND = "generate_plan"
 PERISHABLE_DAYS = 7
+EDITABLE_STATUSES = ("ready", "active")
+REGENERATE_MODE = "regenerate"
+
+
+class PlanEditError(Exception):
+    """A plan edit that was refused. `code` is the API error code (see routers/plans.py);
+    `message` overrides that code's default text."""
+
+    def __init__(self, code: str, message: str | None = None) -> None:
+        super().__init__(code)
+        self.code = code
+        self.message = message
 
 
 @dataclass(frozen=True)
@@ -62,6 +80,8 @@ class PlanRow:
     created_at: datetime
     updated_at: datetime
     meals: tuple[PlanMealRow, ...] = field(default=())
+    job_mode: str | None = None  # "regenerate" when job_id is a regeneration job
+    job_outcome: str | None = None  # what a finished regeneration did (its result's `outcome`)
 
 
 @dataclass(frozen=True)
@@ -109,6 +129,57 @@ class PlanStart:
     created: bool  # False when an in-flight plan was returned
 
 
+@dataclass(frozen=True)
+class EditMeal:
+    """A plan_meals row as an edit sees it."""
+
+    id: uuid.UUID
+    day: int
+    recipe_id: uuid.UUID
+    servings: int | None
+    locked: bool
+    is_leftover_of: uuid.UUID | None
+    leftover_from_day: int | None
+
+    @property
+    def identity(self) -> tuple[uuid.UUID, int, uuid.UUID, bool, uuid.UUID | None]:
+        """What a write must find unchanged: the row, its recipe, its lock and its link."""
+        return (self.id, self.day, self.recipe_id, self.locked, self.is_leftover_of)
+
+
+@dataclass(frozen=True)
+class EditPlan:
+    """A plan snapshot for an edit. `updated_at` is the version a write is checked against."""
+
+    id: uuid.UUID
+    status: str
+    week_start: date
+    budget_cents: int | None
+    total_est_cents: int | None
+    relaxed_constraints: tuple[str, ...]
+    updated_at: datetime
+    regenerating: bool  # a regeneration job is queued or running
+    meals: tuple[EditMeal, ...]
+
+
+@dataclass(frozen=True)
+class WeekGuard:
+    """What an edit read before it solved. The write is refused (`stale`) unless every part is
+    still true under the write's own locks: the plan's version, each meal row with its recipe,
+    lock and link, the profile's version, and each written recipe's version (so a recipe
+    edited or deleted meanwhile cannot slip into the plan)."""
+
+    plan: EditPlan
+    profile_updated_at: datetime | None
+    recipes: Mapping[uuid.UUID, datetime]  # recipe id -> updated_at, for every recipe written
+
+
+@dataclass(frozen=True)
+class RegenStart:
+    job_id: uuid.UUID
+    created: bool  # False when a regeneration already in flight was returned
+
+
 class PlanRepo(Protocol):
     """What the API needs."""
 
@@ -131,6 +202,45 @@ class PlanRepo(Protocol):
         """The caller's non-archived plans, newest first, without meals."""
         ...
 
+    # --- Edits. These commit (or roll back) like the quota methods do. ---
+
+    async def load_for_edit(self, user_id: uuid.UUID, plan_id: uuid.UUID) -> EditPlan | None: ...
+
+    async def perishable(self, ingredient_ids: Collection[uuid.UUID]) -> frozenset[uuid.UUID]: ...
+
+    async def end_read(self) -> None:
+        """End the read transaction, so no connection sits idle in it during a long solve. The
+        edit's write starts a transaction of its own and re-checks everything it read."""
+        ...
+
+    async def set_locked(
+        self,
+        user_id: uuid.UUID,
+        plan_id: uuid.UUID,
+        meal_id: uuid.UUID,
+        locked: bool,
+        expected_updated_at: datetime | None,
+    ) -> None:
+        """Lock or unlock one dinner. Raises PlanEditError: `not_found` (plan or meal),
+        `not_editable`, `regenerating` or `stale` (the plan's version is not
+        `expected_updated_at`). Setting the state a dinner already has changes nothing."""
+        ...
+
+    async def replace_week(
+        self, user_id: uuid.UUID, plan_id: uuid.UUID, guard: WeekGuard, plan: ReadyPlan
+    ) -> None:
+        """Write a re-solved week in place: the meal rows keep their ids and locks. Raises
+        PlanEditError `not_found`, `not_editable`, `regenerating` or `stale` (see WeekGuard)."""
+        ...
+
+    async def start_regenerating(
+        self, user_id: uuid.UUID, plan_id: uuid.UUID, day: date, limit: int
+    ) -> RegenStart | None:
+        """Queue a whole-week regeneration. A regeneration already queued or running is returned
+        as is and uses no quota. Otherwise one unit of the day's plan quota is taken (None when
+        `limit` is reached). Raises PlanEditError `not_found` or `not_editable`."""
+        ...
+
 
 class PlanJobRepo(Protocol):
     """What the plan job needs. Nothing here commits: the job owns the transaction."""
@@ -149,12 +259,23 @@ class PlanJobRepo(Protocol):
         self, plan_id: uuid.UUID, user_id: uuid.UUID, plan: InfeasiblePlan
     ) -> bool: ...
 
+    async def load_for_edit(self, user_id: uuid.UUID, plan_id: uuid.UUID) -> EditPlan | None: ...
+
+    async def save_regenerated(
+        self, plan_id: uuid.UUID, user_id: uuid.UUID, guard: WeekGuard, plan: ReadyPlan
+    ) -> None:
+        """Replace the week of a plan with a regeneration's result, in the caller's
+        transaction. Raises PlanEditError `stale` (nothing written) when anything the job read
+        has changed; the plan then stays exactly as it was."""
+        ...
+
 
 _PLAN_COLUMNS = """
     p.id, p.week_start, p.status::text as status, p.budget_cents, p.total_est_cents, p.solver,
     p.relaxed_constraints, p.explanation, p.notes_source, p.variety_score, p.infeasible_reason,
     p.min_feasible_budget_cents, p.feasible_budget_cents, p.job_id, j.status as job_status,
-    p.created_at, p.updated_at
+    p.created_at, p.updated_at, j.payload ->> 'mode' as job_mode,
+    j.result ->> 'outcome' as job_outcome
 """
 
 
@@ -178,6 +299,8 @@ def _plan_row(row: Any, meals: tuple[PlanMealRow, ...] = ()) -> PlanRow:
         created_at=row.created_at,
         updated_at=row.updated_at,
         meals=meals,
+        job_mode=row.job_mode,
+        job_outcome=row.job_outcome,
     )
 
 
@@ -489,6 +612,283 @@ class SqlPlanRepo:
             },
         )
         return True
+
+    # --- Edits ---
+
+    async def end_read(self) -> None:
+        await self._session.rollback()
+
+    async def _lock_editable(self, user_id: uuid.UUID, plan_id: uuid.UUID) -> Any:
+        """Lock the profile row and then the plan row; the plan row, or PlanEditError."""
+        await self._session.execute(
+            text("select 1 from profiles where id = :u for update"), {"u": user_id}
+        )
+        row = (
+            await self._session.execute(
+                text(
+                    "select status::text as status, updated_at from meal_plans "
+                    "where id = :p and user_id = :u for update"
+                ),
+                {"p": plan_id, "u": user_id},
+            )
+        ).first()
+        if row is None:
+            raise PlanEditError("not_found")
+        if row.status not in EDITABLE_STATUSES:
+            raise PlanEditError("not_editable")
+        return row
+
+    async def _inflight_regeneration(self, plan_id: uuid.UUID) -> uuid.UUID | None:
+        # Only regeneration jobs count: the plan's own generation job may still read `running`
+        # for a moment after it made the plan ready (the worker marks it done afterwards).
+        return (
+            await self._session.execute(
+                text(
+                    """
+                    select id from jobs
+                    where kind = cast(:kind as job_kind) and ref_id = :p
+                      and payload ->> 'mode' = :mode and status in ('queued', 'running')
+                    order by run_after, id limit 1
+                    """
+                ),
+                {"kind": KIND, "p": plan_id, "mode": REGENERATE_MODE},
+            )
+        ).scalar_one_or_none()
+
+    async def _edit_meals(self, plan_id: uuid.UUID) -> tuple[EditMeal, ...]:
+        rows = (
+            await self._session.execute(
+                text(
+                    "select id, day, recipe_id, servings, locked, is_leftover_of "
+                    "from plan_meals where plan_id = :p order by day, slot"
+                ),
+                {"p": plan_id},
+            )
+        ).all()
+        day_of = {r.id: r.day for r in rows}
+        return tuple(
+            EditMeal(
+                id=r.id,
+                day=r.day,
+                recipe_id=r.recipe_id,
+                servings=r.servings,
+                locked=r.locked,
+                is_leftover_of=r.is_leftover_of,
+                leftover_from_day=day_of.get(r.is_leftover_of) if r.is_leftover_of else None,
+            )
+            for r in rows
+        )
+
+    async def load_for_edit(self, user_id: uuid.UUID, plan_id: uuid.UUID) -> EditPlan | None:
+        row = (
+            await self._session.execute(
+                text(
+                    """
+                    select p.id, p.status::text as status, p.week_start, p.budget_cents,
+                        p.total_est_cents, p.relaxed_constraints, p.updated_at,
+                        exists (
+                            select 1 from jobs j
+                            where j.kind = cast(:kind as job_kind) and j.ref_id = p.id
+                              and j.payload ->> 'mode' = :mode
+                              and j.status in ('queued', 'running')
+                        ) as regenerating
+                    from meal_plans p where p.id = :p and p.user_id = :u
+                    """
+                ),
+                {"kind": KIND, "mode": REGENERATE_MODE, "p": plan_id, "u": user_id},
+            )
+        ).first()
+        if row is None:
+            return None
+        return EditPlan(
+            id=row.id,
+            status=row.status,
+            week_start=row.week_start,
+            budget_cents=row.budget_cents,
+            total_est_cents=row.total_est_cents,
+            relaxed_constraints=tuple(row.relaxed_constraints or ()),
+            updated_at=row.updated_at,
+            regenerating=row.regenerating,
+            meals=await self._edit_meals(plan_id),
+        )
+
+    async def set_locked(
+        self,
+        user_id: uuid.UUID,
+        plan_id: uuid.UUID,
+        meal_id: uuid.UUID,
+        locked: bool,
+        expected_updated_at: datetime | None,
+    ) -> None:
+        try:
+            plan = await self._lock_editable(user_id, plan_id)
+            if await self._inflight_regeneration(plan_id) is not None:
+                raise PlanEditError("regenerating")
+            if expected_updated_at is not None and plan.updated_at != expected_updated_at:
+                raise PlanEditError("stale")
+            meal = (
+                await self._session.execute(
+                    text("select locked from plan_meals where id = :m and plan_id = :p"),
+                    {"m": meal_id, "p": plan_id},
+                )
+            ).first()
+            if meal is None:
+                raise PlanEditError("not_found")
+            if meal.locked != locked:
+                await self._session.execute(
+                    text("update plan_meals set locked = :l where id = :m and plan_id = :p"),
+                    {"l": locked, "m": meal_id, "p": plan_id},
+                )
+                await self._touch(plan_id, user_id)
+            await self._session.commit()
+        except BaseException:
+            await self._session.rollback()
+            raise
+
+    async def _touch(self, plan_id: uuid.UUID, user_id: uuid.UUID) -> None:
+        """A new plan version. Clearing job_id drops the last regeneration's notice."""
+        await self._session.execute(
+            text(
+                "update meal_plans set updated_at = clock_timestamp(), job_id = null "
+                "where id = :p and user_id = :u"
+            ),
+            {"p": plan_id, "u": user_id},
+        )
+
+    async def _check_guard(self, user_id: uuid.UUID, guard: WeekGuard, plan: Any) -> None:
+        """Everything the edit read must still be true; PlanEditError("stale") if not."""
+        if plan.updated_at != guard.plan.updated_at:
+            raise PlanEditError("stale")
+        current = await self._edit_meals(guard.plan.id)
+        if [m.identity for m in current] != [m.identity for m in guard.plan.meals]:
+            raise PlanEditError("stale")
+        if guard.profile_updated_at is not None:
+            profile = (
+                await self._session.execute(
+                    text("select updated_at from profiles where id = :u"), {"u": user_id}
+                )
+            ).first()
+            if profile is None or profile.updated_at != guard.profile_updated_at:
+                raise PlanEditError("stale")
+        if guard.recipes:
+            rows = await self._session.execute(
+                text("select id, updated_at from recipes where user_id = :u and id = any(:ids)"),
+                {"u": user_id, "ids": list(guard.recipes)},
+            )
+            if {r.id: r.updated_at for r in rows} != dict(guard.recipes):
+                raise PlanEditError("stale")
+
+    async def _write_week(
+        self, user_id: uuid.UUID, guard: WeekGuard, plan: ReadyPlan, *, keep_job: bool
+    ) -> None:
+        plan_id = guard.plan.id
+        meal_ids = {m.day: m.id for m in guard.plan.meals}
+        if sorted(meal_ids) != list(range(7)) or {m.day for m in plan.meals} != set(meal_ids):
+            raise ValueError("a week replaces all seven dinners")
+        if not {m.recipe_id for m in plan.meals} <= guard.recipes.keys():
+            raise ValueError("every recipe written must be in the guard")
+        for meal in plan.meals:
+            source = None if meal.leftover_from_day is None else meal_ids[meal.leftover_from_day]
+            await self._session.execute(
+                text(
+                    """
+                    update plan_meals set recipe_id = :r, servings = :s, is_leftover_of = :src,
+                        transformation_note = :note, est_cost_cents = :cost
+                    where id = :m and plan_id = :p
+                    """
+                ),
+                {
+                    "m": meal_ids[meal.day],
+                    "p": plan_id,
+                    "r": meal.recipe_id,
+                    "s": meal.servings,
+                    "src": source,
+                    "note": meal.transformation_note,
+                    "cost": meal.est_cost_cents,
+                },
+            )
+        await self._session.execute(
+            text(
+                """
+                update meal_plans set total_est_cents = :total, solver = :solver,
+                    relaxed_constraints = :relaxed, explanation = :explanation,
+                    notes_source = :notes_source, variety_score = :variety,
+                    updated_at = clock_timestamp(),
+                    job_id = case when :keep then job_id else null end
+                where id = :p and user_id = :u
+                """
+            ),
+            {
+                "p": plan_id,
+                "u": user_id,
+                "total": plan.total_est_cents,
+                "solver": plan.solver,
+                "relaxed": list(plan.relaxed_constraints),
+                "explanation": plan.explanation,
+                "notes_source": plan.notes_source,
+                "variety": plan.variety_score,
+                "keep": keep_job,
+            },
+        )
+
+    async def replace_week(
+        self, user_id: uuid.UUID, plan_id: uuid.UUID, guard: WeekGuard, plan: ReadyPlan
+    ) -> None:
+        try:
+            row = await self._lock_editable(user_id, plan_id)
+            if await self._inflight_regeneration(plan_id) is not None:
+                raise PlanEditError("regenerating")
+            await self._check_guard(user_id, guard, row)
+            await self._write_week(user_id, guard, plan, keep_job=False)
+            await self._session.commit()
+        except BaseException:
+            await self._session.rollback()
+            raise
+
+    async def save_regenerated(
+        self, plan_id: uuid.UUID, user_id: uuid.UUID, guard: WeekGuard, plan: ReadyPlan
+    ) -> None:
+        row = await self._lock_editable(user_id, plan_id)
+        await self._check_guard(user_id, guard, row)
+        await self._write_week(user_id, guard, plan, keep_job=True)
+
+    async def start_regenerating(
+        self, user_id: uuid.UUID, plan_id: uuid.UUID, day: date, limit: int
+    ) -> RegenStart | None:
+        try:
+            plan = await self._lock_editable(user_id, plan_id)
+            if (inflight := await self._inflight_regeneration(plan_id)) is not None:
+                await self._session.commit()
+                return RegenStart(inflight, created=False)
+            if not await self._consume(user_id, day, limit):
+                await self._session.commit()
+                return None
+            payload = {
+                "plan_id": str(plan_id),
+                "mode": REGENERATE_MODE,
+                "base": plan.updated_at.isoformat(),
+            }
+            job_id: uuid.UUID = (
+                await self._session.execute(
+                    text(
+                        """
+                        insert into jobs (kind, ref_id, payload, user_id)
+                        values (cast(:kind as job_kind), :plan, cast(:payload as jsonb), :u)
+                        returning id
+                        """
+                    ),
+                    {"kind": KIND, "plan": plan_id, "payload": json.dumps(payload), "u": user_id},
+                )
+            ).scalar_one()
+            await self._session.execute(
+                text("update meal_plans set job_id = :j where id = :p and user_id = :u"),
+                {"j": job_id, "p": plan_id, "u": user_id},
+            )
+            await self._session.commit()
+        except BaseException:  # includes cancellation: the quota goes back with the rollback
+            await self._session.rollback()
+            raise
+        return RegenStart(job_id, created=True)
 
 
 def get_plan_repo(session: Annotated[AsyncSession, Depends(get_session)]) -> PlanRepo:

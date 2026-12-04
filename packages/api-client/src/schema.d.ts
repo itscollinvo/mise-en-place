@@ -178,6 +178,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/plans/{plan_id}/meals/{meal_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Meal
+         * @description Lock or unlock a dinner. A locked dinner is kept by regeneration and cannot be swapped.
+         */
+        patch: operations["updatePlanMeal"];
+        trace?: never;
+    };
+    "/v1/plans/{plan_id}/meals/{meal_id}/alternatives": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Alternatives
+         * @description Up to three recipes that can replace this dinner and keep the week within budget and
+         *     rules, best first. Uses cached prices and no model call; the answer may be empty.
+         */
+        get: operations["listMealAlternatives"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/plans/{plan_id}/meals/{meal_id}/swap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Swap Meal
+         * @description Replace this dinner. An unlocked leftover dinner that depended on it is re-solved, and the
+         *     plan's costs and explanation are recomputed; the other dinners stay.
+         */
+        post: operations["swapPlanMeal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/plans/{plan_id}/regenerate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Regenerate Plan
+         * @description Rebuild the whole week in the background, keeping the locked dinners. Counts toward the
+         *     daily plan limit; a rebuild already queued or running is returned as is and costs nothing.
+         *     If the rebuild fails or finds no week, the current plan stays and `regeneration` says why.
+         */
+        post: operations["regeneratePlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/prices": {
         parameters: {
             query?: never;
@@ -306,6 +390,63 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AlternativeDependent
+         * @description The dinner after the swapped one, when it reused the swapped dinner's leftovers and was
+         *     not locked: it is re-solved together with the swap. This is the best week found while listing;
+         *     the swap solves again and may pick an equally good different dinner here.
+         */
+        AlternativeDependent: {
+            /** Day */
+            day: number;
+            /**
+             * Recipe Id
+             * Format: uuid
+             */
+            recipe_id: string;
+            /** Title */
+            title: string;
+        };
+        /** AlternativeOut */
+        AlternativeOut: {
+            /** Cook Minutes */
+            cook_minutes: number | null;
+            /** Cost Delta Cents */
+            cost_delta_cents: number;
+            /** Cuisine */
+            cuisine: string | null;
+            dependent: components["schemas"]["AlternativeDependent"] | null;
+            /** Image Path */
+            image_path: string | null;
+            /**
+             * Recipe Id
+             * Format: uuid
+             */
+            recipe_id: string;
+            /** Relaxed Constraints */
+            relaxed_constraints: string[];
+            /** Source Type */
+            source_type: string;
+            /** Title */
+            title: string;
+            /** Total Est Cents */
+            total_est_cents: number;
+        };
+        /** AlternativesOut */
+        AlternativesOut: {
+            /** Alternatives */
+            alternatives: components["schemas"]["AlternativeOut"][];
+            /**
+             * Meal Id
+             * Format: uuid
+             */
+            meal_id: string;
+            /**
+             * Plan Updated At
+             * Format: date-time
+             */
+            plan_updated_at: string;
+        };
         /** ConfirmJobOut */
         ConfirmJobOut: {
             /**
@@ -512,6 +653,13 @@ export interface components {
             /** Id */
             id: string;
         };
+        /** MealLockIn */
+        MealLockIn: {
+            /** Expected Updated At */
+            expected_updated_at?: string | null;
+            /** Locked */
+            locked: boolean;
+        };
         /** PantryItemIn */
         PantryItemIn: {
             /**
@@ -664,6 +812,7 @@ export interface components {
             min_feasible_budget_cents: number | null;
             /** Notes Source */
             notes_source: ("llm" | "template") | null;
+            regeneration?: components["schemas"]["RegenerationOut"] | null;
             /** Relaxed Constraints */
             relaxed_constraints: string[];
             /** Solver */
@@ -716,6 +865,7 @@ export interface components {
             min_feasible_budget_cents: number | null;
             /** Notes Source */
             notes_source: ("llm" | "template") | null;
+            regeneration?: components["schemas"]["RegenerationOut"] | null;
             /** Relaxed Constraints */
             relaxed_constraints: string[];
             /** Solver */
@@ -1089,6 +1239,43 @@ export interface components {
              */
             updated_at: string;
         };
+        /** RegenerateAccepted */
+        RegenerateAccepted: {
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Plan Id
+             * Format: uuid
+             */
+            plan_id: string;
+            /**
+             * Status
+             * @constant
+             */
+            status: "regenerating";
+        };
+        /**
+         * RegenerationOut
+         * @description The last whole-week regeneration of a ready plan, until the next edit clears it.
+         *     Everything but `running` and `applied` means the plan was left unchanged.
+         */
+        RegenerationOut: {
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /** Message */
+            message: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "running" | "applied" | "infeasible" | "locked_ineligible" | "stale" | "failed";
+        };
         /** StepIn */
         StepIn: {
             /** Text */
@@ -1109,6 +1296,16 @@ export interface components {
             text: string;
             /** Timer Seconds */
             timer_seconds: number | null;
+        };
+        /** SwapIn */
+        SwapIn: {
+            /** Expected Updated At */
+            expected_updated_at?: string | null;
+            /**
+             * Recipe Id
+             * Format: uuid
+             */
+            recipe_id: string;
         };
         /** TextImportRequest */
         TextImportRequest: {
@@ -1540,6 +1737,141 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PlanOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    updatePlanMeal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_id: string;
+                meal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MealLockIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listMealAlternatives: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_id: string;
+                meal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlternativesOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    swapPlanMeal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_id: string;
+                meal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SwapIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    regeneratePlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegenerateAccepted"];
                 };
             };
             /** @description Validation Error */

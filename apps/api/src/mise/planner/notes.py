@@ -7,12 +7,16 @@ dislikes are not sent. Titles and ingredient names are user data and go through 
 """
 
 import re
+import uuid
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
 from mise.extraction.structurer import defuse
-from mise.planner.solver import RelaxedConstraint
+from mise.planner.solver import RelaxedConstraint, WeekSolution
+from mise.pricing.provider import IngredientInfo
+from mise.schemas.recipes import RecipeOut
 
 CALL_NAME = "plan_notes"
 MAX_NOTE_CHARS = 240
@@ -84,6 +88,62 @@ class PlanNotes:
     notes: dict[int, str]  # day (0 = Monday) -> note, for leftover dinners only
     explanation: str
     source: NotesSource
+
+
+def notes_input_for(
+    solution: WeekSolution,
+    details: Mapping[uuid.UUID, RecipeOut],
+    catalog_info: Mapping[uuid.UUID, IngredientInfo],
+    *,
+    household_size: int,
+    budget_cents: int,
+) -> NotesInput:
+    """The facts the notes (model or template) are written from, taken from a solved week."""
+    assert solution.total_cost_cents is not None
+    by_day = {m.day: m for m in solution.meals}
+    meals = []
+    for planned in solution.meals:
+        recipe = details[planned.recipe_id]
+        source = (
+            by_day.get(planned.leftover_from_day) if planned.leftover_from_day is not None else None
+        )
+        meals.append(
+            NoteMeal(
+                day=planned.day,
+                title=recipe.title,
+                cuisine=recipe.cuisine,
+                flavor=recipe.flavor_tags[0] if recipe.flavor_tags else None,
+                texture=recipe.texture_tags[0] if recipe.texture_tags else None,
+                leftover_from_day=planned.leftover_from_day,
+                leftover_tag=details[source.recipe_id].leftover_base_tag if source else None,
+            )
+        )
+    used: Counter[uuid.UUID] = Counter()
+    for planned in solution.meals:
+        used.update(
+            {
+                line.ingredient_id
+                for line in details[planned.recipe_id].ingredients
+                if line.ingredient_id is not None
+            }
+        )
+    shared = sorted(
+        (
+            iid
+            for iid, n in used.items()
+            if n >= 2 and iid in catalog_info and not catalog_info[iid].is_staple
+        ),
+        key=lambda iid: (-used[iid], catalog_info[iid].name),
+    )[:MAX_SHARED_INGREDIENTS]
+    return NotesInput(
+        household_size=household_size,
+        budget_cents=budget_cents,
+        total_cents=solution.total_cost_cents,
+        meals=tuple(meals),
+        shared_ingredients=tuple(catalog_info[iid].name for iid in shared),
+        relaxed=tuple(c.value for c in solution.relaxed_constraints),
+        greedy=solution.solver.value == "greedy",
+    )
 
 
 def money(cents: int) -> str:
