@@ -41,3 +41,11 @@ class PriceProvider(Protocol):
     """
 
     async def quote(self, ingredients: list[IngredientInfo], zip3: str) -> list[PriceQuote]: ...
+
+
+class NoProvider:
+    """A provider that never quotes. A PriceService built on it answers from user overrides, the
+    regional cache and the national seed only: it makes no model call and saves nothing."""
+
+    async def quote(self, ingredients: list[IngredientInfo], zip3: str) -> list[PriceQuote]:
+        return []

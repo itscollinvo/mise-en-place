@@ -192,6 +192,55 @@ slaughter, or meat-dairy mixing; gluten_free only knows `wheat`; tofu, tempeh, a
 under `meat_seafood` in the catalog, so a name allow-list exempts them. AI fill (pool under 12
 recipes or fewer than 4 cuisines) is a later issue.
 
+## Plan edits (lock, swap, regenerate)
+
+A `ready` or `active` plan is edited in place (SSD 6.7); `generating`, `infeasible` and `archived`
+plans answer 409 `plan_not_editable`. All four routes filter on the caller's id: someone else's
+plan, or a meal of another plan, is a 404. `PlanOut.updated_at` is the plan's version. Every edit
+moves it, and `expected_updated_at` (optional, on lock and swap) turns an out-of-date client into
+409 `plan_stale`.
+
+| Route | What it does |
+|---|---|
+| `PATCH /v1/plans/{id}/meals/{meal_id}` `{locked, expected_updated_at?}` | Lock or unlock a dinner. Returns the plan. |
+| `GET /v1/plans/{id}/meals/{meal_id}/alternatives` | Up to three recipes that can replace the dinner, best first, each with the new plan total, the cost change and the dependent leftover dinner it would re-solve. Empty list when none fit. |
+| `POST /v1/plans/{id}/meals/{meal_id}/swap` `{recipe_id, expected_updated_at?}` | Apply one. Returns the plan. |
+| `POST /v1/plans/{id}/regenerate` | 202 `{plan_id, job_id, status: "regenerating"}`. Rebuilds the whole week in the background. |
+
+**Lock, alternatives and swap never call the model.** Prices come from user overrides, the regional
+cache and the national seed (`NoProvider`), explanations and leftover notes are the deterministic
+templates (`notes_source = "template"`), and every solve is bounded (2 s per CP-SAT attempt; 9 s
+for a list, 6 s for a swap). A swap re-solves the week with every other dinner fixed (recipe and
+leftover link), keeps the pool's allergy, diet, dislike and cook-time filters and the plan's
+budget, and refuses a result that relaxes the variety rules beyond what the plan already relaxed.
+It rewrites each dinner's cost, the total, the explanation and the notes.
+
+* **Leftovers.** Swapping out a producer re-solves its dependent dinner when that is not locked. If
+  the dependent is locked, the new recipe must make the same leftovers (`locked_dependent` 409
+  otherwise). Swapping a consumer drops the link and the producer cooks its normal size.
+* **Locks.** A locked dinner cannot be swapped (`meal_locked`) and is never dropped. A regeneration
+  that cannot keep one (the recipe is deleted, unpriced, or the profile now forbids it) changes
+  nothing: the request answers 409 `locked_meal_ineligible` before it costs anything, and the job
+  re-checks and ends with outcome `locked_ineligible`. A plan that still holds a dinner the profile
+  forbids refuses swaps with 409 `plan_outdated` (regenerate it), except that dinner itself can be
+  swapped away.
+* **Versions.** A write re-reads, under the profile and plan row locks, the plan version, every
+  meal row with its recipe, lock and leftover link, the profile version and the version of each
+  recipe written, and fails with `plan_stale` (nothing written) if any moved. Writes are one
+  transaction.
+* **Regeneration** is the `generate_plan` job with `payload.mode = "regenerate"` (and the plan
+  version it was queued for). It takes one unit of the daily plan limit
+  (`PLAN_GENERATIONS_PER_DAY`, shared with `POST /v1/plans`; 429 `rate_limited` at the limit). A
+  regeneration already queued or running is returned as is and costs nothing, and lock, swap and
+  alternatives answer 409 `plan_regenerating` while one runs. It uses the same pool, AI fill,
+  pricing, solver and notes steps as a first generation, with the locked dinners fixed, and
+  replaces the week in place (same plan id, same meal rows, locks kept) only if it found one and
+  nothing it read has changed. Every other ending leaves the plan exactly as it was, and
+  `PlanOut.regeneration` says what happened: `running`, `applied`, `infeasible`,
+  `locked_ineligible`, `stale` or `failed` (with a message). The next edit clears that notice.
+
+Out of scope here: serving edits, the swap and lock UI, and regenerating a single day.
+
 ## Import endpoints (tier 1 video extraction)
 
 Paste a TikTok, Instagram, Facebook or YouTube link (or a recipe web page, below); the worker

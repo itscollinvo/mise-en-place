@@ -11,6 +11,11 @@ A failed or slow model call never fails the plan: AI fill and notes fall back (a
 template notes), and unpriced ingredients drop their recipes out of the solve. The job fails only
 on a missing plan or profile (permanent) or a database error (transient for connection trouble).
 
+A regeneration (payload `mode: "regenerate"`, JYR-33) runs the same steps on a plan that is
+already `ready` or `active`, with its locked dinners fixed, and replaces the week in place only
+if it finds one and nothing it read has changed. Otherwise the plan is left exactly as it was and
+the job's result says why (`outcome`). It counts as the plan generation it was queued as.
+
 Nothing here logs titles, ingredient names, notes, the explanation, allergies, diet, dislikes,
 the budget, the ZIP or payloads: counts, statuses and durations only.
 """
@@ -18,20 +23,25 @@ the budget, the ZIP or payloads: counts, statuses and durations only.
 import asyncio
 import time
 import uuid
-from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Protocol
 
 from sqlalchemy.exc import InterfaceError, OperationalError
 
 from mise.db.pantry import PantryRepo
 from mise.db.plans import (
+    EDITABLE_STATUSES,
+    REGENERATE_MODE,
+    EditPlan,
     InfeasiblePlan,
+    PlanEditError,
     PlanJobRepo,
     PlanMealWrite,
     ReadyPlan,
+    WeekGuard,
 )
 from mise.db.prices import PriceRepo
 from mise.db.profiles import ProfileRepo
@@ -56,15 +66,16 @@ from mise.planner.notes import (
     CALL_NAME,
     SYSTEM_PROMPT,
     InfeasibleReason,
-    NoteMeal,
     NotesInput,
     PlanNotes,
     build_user_message,
     finalize_notes,
     infeasible_explanation,
+    notes_input_for,
 )
+from mise.planner.plan_edit import pinned_recipes, regeneration_locks
 from mise.planner.pool import PoolProfile, PoolRecipe, PoolResult, build_pool
-from mise.planner.solver import DAYS, WeekSolution, solve_week, variety_score
+from mise.planner.solver import DAYS, LockedMeal, WeekSolution, solve_week, variety_score
 from mise.pricing.provider import IngredientInfo, PriceQuote
 from mise.recipes.canonicalize import IngredientMatcher
 from mise.schemas.pantry import PantryItemOut
@@ -81,7 +92,6 @@ AI_FILL_SLACK_SECONDS = 20.0
 AI_FILL_MIN_SECONDS = 30.0
 CHEAP_RETRY_MIN_SECONDS = 120.0  # time left before the first solve that allows the retry
 MAX_PANTRY_ITEMS = 500
-MAX_SHARED_INGREDIENTS = 6
 
 
 class PoolSource(Protocol):
@@ -156,6 +166,7 @@ class _Run:
     perishable: frozenset[uuid.UUID] = frozenset()
     asked_prices: set[uuid.UUID] = field(default_factory=set)
     fill: _AiFillStats = field(default_factory=_AiFillStats)
+    locked: dict[int, LockedMeal] = field(default_factory=dict)  # regeneration only
 
     def remaining(self) -> float:
         return self.deadline - self.deps.clock()
@@ -172,6 +183,8 @@ class _Run:
         self.uid = self.job.user_id
         log.info("plan_job_started", job=str(self.job.id)[:8])
 
+        if self.job.payload.get("mode") == REGENERATE_MODE:
+            return await self._regenerate()
         plan = await d.plans.load_for_job(self.plan_id, self.uid)
         if plan is None:
             raise PermanentJobError("plan not found")
@@ -179,11 +192,19 @@ class _Run:
             return {"plan_id": str(self.plan_id), "status": plan.status}
         if plan.budget_cents is None:
             raise PermanentJobError("plan has no budget")
-        profile = await d.profiles.get(self.uid)
+        await self._start(plan.budget_cents)
+
+        solution = await self._fill_price_solve()
+        if solution.meals:
+            return await self._save_ready(solution)
+        return await self._save_infeasible(solution)
+
+    async def _start(self, budget_cents: int) -> None:
+        profile = await self.deps.profiles.get(self.uid)
         if profile is None:
             raise PermanentJobError("profile not found")
         self.profile = profile
-        self.budget = plan.budget_cents
+        self.budget = budget_cents
         self.zip3 = (profile.zip or "")[:3] or "000"
         self.pool_profile = PoolProfile(
             user_id=self.uid,
@@ -193,7 +214,11 @@ class _Run:
             max_cook_minutes=profile.max_cook_minutes,
         )
 
-        await self._load_pool()
+    async def _fill_price_solve(self, *, loaded: bool = False) -> WeekSolution:
+        """Pool, AI fill when the pool is thin, prices, then the solve (with its cheaper-recipes
+        retry). Locked dinners (a regeneration) are carried through both solves."""
+        if not loaded:
+            await self._load_pool()
         if needs_ai_fill(self.pool, self.details):
             await self._fill(cheap=False, budget=self._fill_budget(extra=AI_FILL_SLACK_SECONDS))
         await self._price()
@@ -205,10 +230,90 @@ class _Run:
             await self._price()
             # Always solve again: with the retry off, a failed week gets its budget diagnosis.
             solution = await self._solve(allow_retry=False)
+        return solution
 
-        if solution.meals:
-            return await self._save_ready(solution)
-        return await self._save_infeasible(solution)
+    async def _regenerate(self) -> JobResult:
+        d = self.deps
+        edit = await d.plans.load_for_edit(self.uid, self.plan_id)
+        if edit is None:
+            raise PermanentJobError("plan not found")
+        if edit.status not in EDITABLE_STATUSES:
+            return self._outcome("skipped")
+        if edit.budget_cents is None:
+            raise PermanentJobError("plan has no budget")
+        if not self._is_base(edit):
+            log.info("regeneration_done", outcome="stale", reason="plan_changed")
+            return self._outcome("stale")
+        await self._start(edit.budget_cents)
+        pinned = pinned_recipes(edit.meals)
+        self.locked = regeneration_locks(edit.meals)
+
+        # Cheap checks first: no model call is made for a regeneration that cannot keep its locks.
+        await self._load_pool()
+        if self._blocked(pinned):
+            return self._outcome("locked_ineligible")
+        solution = await self._fill_price_solve(loaded=True)
+        if not solution.meals:
+            unpriced = bool(set(pinned.values()) & set(solution.unpriced_recipes))
+            outcome = "locked_ineligible" if self._blocked(pinned) or unpriced else "infeasible"
+            log.info("regeneration_done", outcome=outcome)
+            return self._outcome(outcome, solution)
+        if any(pinned.get(m.day, m.recipe_id) != m.recipe_id for m in solution.meals):
+            # Never keep a week that moved a locked dinner.
+            log.error("regeneration_lock_moved")
+            return self._outcome("locked_ineligible", solution)
+        return await self._save_regenerated(solution, edit)
+
+    def _is_base(self, edit: EditPlan) -> bool:
+        """The plan is still the version this regeneration was queued for."""
+        base = self.job.payload.get("base")
+        if base is None:
+            return True
+        try:
+            return datetime.fromisoformat(str(base)) == edit.updated_at
+        except ValueError:
+            return False
+
+    def _blocked(self, pinned: Mapping[int, uuid.UUID]) -> bool:
+        """A pinned recipe is no longer in the pool (profile, deleted recipe, unmatched)."""
+        eligible = {e.id for e in self.pool.eligible}
+        return any(rid not in eligible for rid in pinned.values())
+
+    def _outcome(
+        self, outcome: str, solution: WeekSolution | None = None, notes_source: str | None = None
+    ) -> JobResult:
+        return {
+            "plan_id": str(self.plan_id),
+            "status": "ready",
+            "outcome": outcome,
+            "solver": solution.solver.value if solution else None,
+            "notes_source": notes_source,
+            "ai_fill": {
+                "runs": self.fill.runs,
+                "saved": self.fill.saved,
+                "failure": self.fill.failure,
+            },
+        }
+
+    async def _save_regenerated(self, solution: WeekSolution, edit: EditPlan) -> JobResult:
+        d = self.deps
+        notes = await self._notes(self._notes_input(solution))
+        plan = self._ready_plan(solution, notes)
+        assert self.profile is not None
+        guard = WeekGuard(
+            plan=edit,
+            profile_updated_at=self.profile.updated_at,
+            recipes={m.recipe_id: self.details[m.recipe_id].updated_at for m in plan.meals},
+        )
+        try:
+            await d.plans.save_regenerated(self.plan_id, self.uid, guard, plan)
+        except PlanEditError as exc:
+            await d.commit()  # nothing was written; this only releases the locks
+            log.info("regeneration_done", outcome="stale", reason=exc.code)
+            return self._outcome("stale", solution)
+        await d.commit()
+        log.info("regeneration_done", outcome="applied")
+        return self._outcome("applied", solution, notes.source)
 
     # --- steps ---
 
@@ -301,10 +406,12 @@ class _Run:
         assert self.profile is not None
         started = d.clock()
         # CP-SAT is CPU-bound and sync: keep it off the event loop.
+        extra: dict[str, Any] = {"locked": self.locked} if self.locked else {}
         solution: WeekSolution = await asyncio.to_thread(
             d.solve,
             self.pool,
             self.details,
+            **extra,
             household_size=self.profile.household_size,
             budget_cents=self.budget,
             catalog=self.catalog_info,
@@ -333,54 +440,13 @@ class _Run:
         return solution
 
     def _notes_input(self, solution: WeekSolution) -> NotesInput:
-        by_day = {m.day: m for m in solution.meals}
-        meals = []
-        for planned in solution.meals:
-            recipe = self.details[planned.recipe_id]
-            source = (
-                by_day.get(planned.leftover_from_day)
-                if planned.leftover_from_day is not None
-                else None
-            )
-            meals.append(
-                NoteMeal(
-                    day=planned.day,
-                    title=recipe.title,
-                    cuisine=recipe.cuisine,
-                    flavor=recipe.flavor_tags[0] if recipe.flavor_tags else None,
-                    texture=recipe.texture_tags[0] if recipe.texture_tags else None,
-                    leftover_from_day=planned.leftover_from_day,
-                    leftover_tag=(
-                        self.details[source.recipe_id].leftover_base_tag if source else None
-                    ),
-                )
-            )
-        used: Counter[uuid.UUID] = Counter()
-        for planned in solution.meals:
-            used.update(
-                {
-                    line.ingredient_id
-                    for line in self.details[planned.recipe_id].ingredients
-                    if line.ingredient_id is not None
-                }
-            )
-        shared = sorted(
-            (
-                iid
-                for iid, n in used.items()
-                if n >= 2 and iid in self.catalog_info and not self.catalog_info[iid].is_staple
-            ),
-            key=lambda iid: (-used[iid], self.catalog_info[iid].name),
-        )[:MAX_SHARED_INGREDIENTS]
-        assert self.profile is not None and solution.total_cost_cents is not None
-        return NotesInput(
+        assert self.profile is not None
+        return notes_input_for(
+            solution,
+            self.details,
+            self.catalog_info,
             household_size=self.profile.household_size,
             budget_cents=self.budget,
-            total_cents=solution.total_cost_cents,
-            meals=tuple(meals),
-            shared_ingredients=tuple(self.catalog_info[iid].name for iid in shared),
-            relaxed=tuple(c.value for c in solution.relaxed_constraints),
-            greedy=solution.solver.value == "greedy",
         )
 
     async def _notes(self, inp: NotesInput) -> PlanNotes:
@@ -412,12 +478,19 @@ class _Run:
 
     async def _save_ready(self, solution: WeekSolution) -> JobResult:
         d = self.deps
-        assert solution.total_cost_cents is not None
         inp = self._notes_input(solution)
         notes = await self._notes(inp)
+        plan = self._ready_plan(solution, notes)
+        saved = await d.plans.save_ready(self.plan_id, self.uid, plan)
+        await d.commit()
+        log.info("plan_saved", status="ready" if saved else "skipped", infeasible_reason=None)
+        return self._result("ready" if saved else "skipped", solution, notes.source)
+
+    def _ready_plan(self, solution: WeekSolution, notes: PlanNotes) -> ReadyPlan:
+        assert solution.total_cost_cents is not None
         supplies = supplies_for(self.catalog_info, self.quotes, self.pantry)
         costs = meal_costs(solution, self.details, supplies)
-        plan = ReadyPlan(
+        return ReadyPlan(
             meals=[
                 PlanMealWrite(
                     day=m.day,
@@ -438,10 +511,6 @@ class _Run:
             notes_source=notes.source,
             variety_score=variety_score([self.details[m.recipe_id] for m in solution.meals]),
         )
-        saved = await d.plans.save_ready(self.plan_id, self.uid, plan)
-        await d.commit()
-        log.info("plan_saved", status="ready" if saved else "skipped", infeasible_reason=None)
-        return self._result("ready" if saved else "skipped", solution, notes.source)
 
     def _infeasible_reason(self, solution: WeekSolution) -> tuple[InfeasibleReason, int]:
         usable = len({e.id for e in self.pool.eligible} - set(solution.unpriced_recipes))
