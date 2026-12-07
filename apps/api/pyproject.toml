@@ -15,7 +15,7 @@ dependencies = [
   "structlog>=24",
   "uvicorn[standard]>=0.30",
   "youtube-transcript-api==1.2.5",
-  "yt-dlp==2026.10.26",
+  "yt-dlp==2026.11.23",
 ]
 
 [project.optional-dependencies]
