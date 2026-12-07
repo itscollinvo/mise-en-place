@@ -4,6 +4,26 @@
  */
 
 export interface paths {
+    "/v1/grocery-items/{item_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Grocery Item
+         * @description Check or uncheck an item of your own list.
+         */
+        patch: operations["updateGroceryItem"];
+        trace?: never;
+    };
     "/v1/health": {
         parameters: {
             query?: never;
@@ -173,6 +193,94 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/plans/{plan_id}/grocery-list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Grocery List
+         * @description The plan's list grouped by aisle with subtotals. It is built from the plan on the first
+         *     request; later requests return the saved list (use the rebuild endpoint after the plan
+         *     changes). Items are priced from overrides, cached prices and the seed; none from a model.
+         */
+        get: operations["getGroceryList"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/plans/{plan_id}/grocery-list/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export Grocery List
+         * @description Download the list (built first if needed) as plain text or CSV.
+         */
+        get: operations["exportGroceryList"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/plans/{plan_id}/grocery-list/rebuild": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rebuild Grocery List
+         * @description Rebuild the list from the plan's current dinners and pantry. Items that are still on the
+         *     list stay checked; share settings are kept.
+         */
+        post: operations["rebuildGroceryList"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/plans/{plan_id}/grocery-list/share": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Grocery Share
+         * @description Make a read-only link to the list (built first if needed). It expires after 7 days.
+         *     Asking again while a link is live returns that link with 200.
+         */
+        post: operations["createGroceryShare"];
+        /**
+         * Revoke Grocery Share
+         * @description Revoke the link. It stops working at once. Revoking a list that is not shared is fine.
+         */
+        delete: operations["revokeGroceryShare"];
         options?: never;
         head?: never;
         patch?: never;
@@ -386,6 +494,27 @@ export interface paths {
         patch: operations["updateRecipe"];
         trace?: never;
     };
+    "/v1/share/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Shared Grocery List
+         * @description The public, read-only list behind a share link. No sign-in. 404 for any token that is
+         *     unknown, revoked or expired.
+         */
+        get: operations["getSharedGroceryList"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -509,6 +638,87 @@ export interface components {
             too_long: number;
             /** Unmatched With Allergies */
             unmatched_with_allergies: number;
+        };
+        /** GroceryAisleOut */
+        GroceryAisleOut: {
+            /** Category */
+            category: string;
+            /** Items */
+            items: components["schemas"]["GroceryItemOut"][];
+            /** Label */
+            label: string;
+            /** Subtotal Cents */
+            subtotal_cents: number;
+        };
+        /** GroceryItemOut */
+        GroceryItemOut: {
+            /** Category */
+            category: string | null;
+            /** Checked */
+            checked: boolean;
+            /** Est Cost Cents */
+            est_cost_cents: number | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** In Pantry */
+            in_pantry: boolean;
+            /** Name */
+            name: string;
+            /** Needed Qty */
+            needed_qty: number | null;
+            /** Qty */
+            qty: number | null;
+            /** Unit */
+            unit: string | null;
+            /** Used By */
+            used_by: string[];
+        };
+        /** GroceryItemPatch */
+        GroceryItemPatch: {
+            /** Checked */
+            checked: boolean;
+        };
+        /** GroceryListOut */
+        GroceryListOut: {
+            /** Aisles */
+            aisles: components["schemas"]["GroceryAisleOut"][];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Plan Id
+             * Format: uuid
+             */
+            plan_id: string;
+            share: components["schemas"]["GroceryShareOut"] | null;
+            /** Staples Allowance Cents */
+            staples_allowance_cents: number | null;
+            /** Total Est Cents */
+            total_est_cents: number | null;
+            /** Unpriced Count */
+            unpriced_count: number;
+        };
+        /** GroceryShareOut */
+        GroceryShareOut: {
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Path */
+            path: string;
+            /** Token */
+            token: string;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -1276,6 +1486,40 @@ export interface components {
              */
             status: "running" | "applied" | "infeasible" | "locked_ineligible" | "stale" | "failed";
         };
+        /** SharedAisleOut */
+        SharedAisleOut: {
+            /** Category */
+            category: string;
+            /** Items */
+            items: components["schemas"]["SharedItemOut"][];
+            /** Label */
+            label: string;
+            /** Subtotal Cents */
+            subtotal_cents: number;
+        };
+        /** SharedGroceryListOut */
+        SharedGroceryListOut: {
+            /** Aisles */
+            aisles: components["schemas"]["SharedAisleOut"][];
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Total Est Cents */
+            total_est_cents: number | null;
+        };
+        /** SharedItemOut */
+        SharedItemOut: {
+            /** Est Cost Cents */
+            est_cost_cents: number | null;
+            /** Name */
+            name: string;
+            /** Qty */
+            qty: number | null;
+            /** Unit */
+            unit: string | null;
+        };
         /** StepIn */
         StepIn: {
             /** Text */
@@ -1336,6 +1580,41 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    updateGroceryItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GroceryItemPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroceryItemOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     getHealth: {
         parameters: {
             query?: never;
@@ -1738,6 +2017,171 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PlanOut"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getGroceryList: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroceryListOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    exportGroceryList: {
+        parameters: {
+            query?: {
+                format?: "text" | "csv";
+            };
+            header?: never;
+            path: {
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The list as plain text or CSV. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                    "text/plain": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rebuildGroceryList: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroceryListOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    createGroceryShare: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A live link already exists. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroceryShareOut"];
+                };
+            };
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroceryShareOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revokeGroceryShare: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -2262,6 +2706,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RecipeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getSharedGroceryList: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharedGroceryListOut"];
                 };
             };
             /** @description Validation Error */

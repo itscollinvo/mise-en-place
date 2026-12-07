@@ -21,12 +21,30 @@ AISLE_ORDER: tuple[str, ...] = (
 )
 OTHER_AISLE = "other"
 
+AISLE_LABELS: dict[str, str] = {
+    "produce": "Produce",
+    "meat_seafood": "Meat & seafood",
+    "dairy_eggs": "Dairy & eggs",
+    "bakery": "Bakery",
+    "pantry_dry": "Dry goods",
+    "canned_jarred": "Canned & jarred",
+    "condiments": "Condiments & oils",
+    "spices": "Spices",
+    "beverages": "Beverages",
+    "frozen": "Frozen",
+    "other": "Other",
+}
+
 _RANK = {aisle: rank for rank, aisle in enumerate(AISLE_ORDER)}
 
 
 def aisle_of(category: str | None) -> str:
     """The aisle a category belongs to; unknown or missing categories land in `other`."""
     return category if category in _RANK else OTHER_AISLE
+
+
+def aisle_label(category: str | None) -> str:
+    return AISLE_LABELS[aisle_of(category)]
 
 
 def aisle_rank(category: str | None) -> int:
