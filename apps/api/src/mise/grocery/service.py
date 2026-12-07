@@ -1,4 +1,4 @@
-"""Build and save a plan's grocery list (SSD 5.3, 8).
+"""Build and save a plan's grocery list (SSD 5.3, 8), check items off, and share it (SSD 7).
 
 Prices come from the user's overrides, the unexpired regional cache and the national seed only:
 the price service here has no provider, so building a list never calls a model and never writes
@@ -12,12 +12,13 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Protocol
 
-from mise.db.grocery import GroceryRepo, StoredList
+from mise.db.grocery import GroceryRepo, ShareLink, StoredItem, StoredList
 from mise.db.pantry import PantryRepo
 from mise.db.prices import PriceRepo
 from mise.db.profiles import ProfileRepo
 from mise.db.recipes import RecipeRepo
 from mise.grocery.builder import PlannedMeal, build_grocery_list
+from mise.grocery.share import SHARE_TTL, is_share_token, new_share_token
 from mise.pricing.provider import NoProvider, PriceQuote
 from mise.pricing.service import NATIONAL_REGION, PriceService
 from mise.schemas.recipes import RecipeOut
@@ -55,15 +56,54 @@ class GroceryService:
         *,
         quoter: Quoter | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        token_factory: Callable[[], str] = new_share_token,
     ) -> None:
+        self._clock = clock
+        self._token_factory = token_factory
         self._grocery = grocery
         self._recipes = recipes
         self._pantry = pantry
         self._profiles = profiles
         self._quoter: Quoter = quoter or PriceService(prices, NoProvider(), clock=clock)
 
+    def now(self) -> datetime:
+        return self._clock()
+
     async def get(self, user_id: uuid.UUID, plan_id: uuid.UUID) -> StoredList | None:
         return await self._grocery.get_list(user_id, plan_id)
+
+    async def ensure(self, user_id: uuid.UUID, plan_id: uuid.UUID) -> StoredList:
+        """The plan's list, built first if it has none. Raises GroceryError."""
+        stored = await self._grocery.get_list(user_id, plan_id)
+        return stored if stored is not None else await self.rebuild(user_id, plan_id)
+
+    async def set_checked(
+        self, user_id: uuid.UUID, item_id: uuid.UUID, checked: bool
+    ) -> StoredItem | None:
+        return await self._grocery.set_checked(user_id, item_id, checked)
+
+    async def create_share(self, user_id: uuid.UUID, plan_id: uuid.UUID) -> ShareLink:
+        """Share the plan's list (built first if it has none) for 7 days. Calling again while
+        the link is live returns the same link. Raises GroceryError."""
+        await self.ensure(user_id, plan_id)
+        now = self._clock()
+        link = await self._grocery.create_share(
+            user_id, plan_id, self._token_factory(), now + SHARE_TTL, now
+        )
+        if link is None:
+            raise GroceryError(GroceryError.NOT_FOUND)
+        return link
+
+    async def revoke_share(self, user_id: uuid.UUID, plan_id: uuid.UUID) -> bool:
+        """Stop sharing. The old link stops working at once. False: the user has no such list."""
+        return await self._grocery.revoke_share(user_id, plan_id)
+
+    async def shared(self, token: str) -> StoredList | None:
+        """The list behind a live share token; None for unknown, revoked and expired tokens
+        alike, so the three cannot be told apart."""
+        if not is_share_token(token):
+            return None
+        return await self._grocery.get_shared(token, self._clock())
 
     async def rebuild(self, user_id: uuid.UUID, plan_id: uuid.UUID) -> StoredList:
         """Build the plan's list from its meals, the pantry and seeded or cached prices, and save

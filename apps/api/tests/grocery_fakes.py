@@ -6,7 +6,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from mise.db.grocery import PlanForList, PlanMealRef, StoredItem, StoredList
+from mise.db.grocery import PlanForList, PlanMealRef, ShareLink, StoredItem, StoredList
 from mise.grocery.aisles import aisle_rank
 from mise.grocery.builder import CatalogEntry, GroceryList, PlannedMeal
 from mise.pricing.provider import PriceQuote
@@ -162,6 +162,57 @@ class FakeGroceryRepo:
         )
         self.lists[user_id, plan_id] = replace(stored, items=items)
 
+    async def set_checked(
+        self, user_id: uuid.UUID, item_id: uuid.UUID, checked: bool
+    ) -> StoredItem | None:
+        for (owner, plan_id), stored in self.lists.items():
+            if owner != user_id:
+                continue
+            for item in stored.items:
+                if item.id == item_id:
+                    changed = replace(item, checked=checked)
+                    self.lists[owner, plan_id] = replace(
+                        stored,
+                        items=tuple(changed if i.id == item_id else i for i in stored.items),
+                    )
+                    return changed
+        return None
+
+    async def create_share(
+        self,
+        user_id: uuid.UUID,
+        plan_id: uuid.UUID,
+        token: str,
+        expires_at: datetime,
+        now: datetime,
+    ) -> ShareLink | None:
+        stored = self.lists.get((user_id, plan_id))
+        if stored is None:
+            return None
+        if stored.share_token and stored.share_expires_at and stored.share_expires_at > now:
+            return ShareLink(stored.share_token, stored.share_expires_at, False)
+        self.lists[user_id, plan_id] = replace(
+            stored, share_token=token, share_expires_at=expires_at
+        )
+        return ShareLink(token, expires_at, True)
+
+    async def revoke_share(self, user_id: uuid.UUID, plan_id: uuid.UUID) -> bool:
+        stored = self.lists.get((user_id, plan_id))
+        if stored is None:
+            return False
+        self.lists[user_id, plan_id] = replace(stored, share_token=None, share_expires_at=None)
+        return True
+
+    async def get_shared(self, token: str, now: datetime) -> StoredList | None:
+        for stored in self.lists.values():
+            if (
+                stored.share_token == token
+                and stored.share_expires_at is not None
+                and stored.share_expires_at > now
+            ):
+                return stored
+        return None
+
     async def save_list(
         self, user_id: uuid.UUID, plan_id: uuid.UUID, built: GroceryList
     ) -> StoredList:
@@ -196,6 +247,8 @@ class FakeGroceryRepo:
             built.total_est_cents,
             earlier.created_at if earlier else NOW,
             tuple(items),
+            earlier.share_token if earlier else None,  # a rebuild leaves the share alone
+            earlier.share_expires_at if earlier else None,
         )
         self.lists[user_id, plan_id] = stored
         return stored

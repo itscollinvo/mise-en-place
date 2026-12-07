@@ -402,6 +402,247 @@
         "title": "ExcludedCounts",
         "type": "object"
       },
+      "GroceryAisleOut": {
+        "properties": {
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/GroceryItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "subtotal_cents": {
+            "title": "Subtotal Cents",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "category",
+          "label",
+          "subtotal_cents",
+          "items"
+        ],
+        "title": "GroceryAisleOut",
+        "type": "object"
+      },
+      "GroceryItemOut": {
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "checked": {
+            "title": "Checked",
+            "type": "boolean"
+          },
+          "est_cost_cents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Est Cost Cents"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "in_pantry": {
+            "title": "In Pantry",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "needed_qty": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Needed Qty"
+          },
+          "qty": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Qty"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "used_by": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Used By",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "qty",
+          "unit",
+          "needed_qty",
+          "est_cost_cents",
+          "category",
+          "in_pantry",
+          "checked",
+          "used_by"
+        ],
+        "title": "GroceryItemOut",
+        "type": "object"
+      },
+      "GroceryItemPatch": {
+        "additionalProperties": false,
+        "properties": {
+          "checked": {
+            "title": "Checked",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "checked"
+        ],
+        "title": "GroceryItemPatch",
+        "type": "object"
+      },
+      "GroceryListOut": {
+        "properties": {
+          "aisles": {
+            "items": {
+              "$ref": "#/components/schemas/GroceryAisleOut"
+            },
+            "title": "Aisles",
+            "type": "array"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "plan_id": {
+            "format": "uuid",
+            "title": "Plan Id",
+            "type": "string"
+          },
+          "share": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GroceryShareOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "staples_allowance_cents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Staples Allowance Cents"
+          },
+          "total_est_cents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Est Cents"
+          },
+          "unpriced_count": {
+            "title": "Unpriced Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "plan_id",
+          "total_est_cents",
+          "staples_allowance_cents",
+          "unpriced_count",
+          "created_at",
+          "aisles",
+          "share"
+        ],
+        "title": "GroceryListOut",
+        "type": "object"
+      },
+      "GroceryShareOut": {
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "token": {
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "path",
+          "expires_at"
+        ],
+        "title": "GroceryShareOut",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -3053,6 +3294,120 @@
         "title": "RegenerationOut",
         "type": "object"
       },
+      "SharedAisleOut": {
+        "properties": {
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SharedItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "subtotal_cents": {
+            "title": "Subtotal Cents",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "category",
+          "label",
+          "subtotal_cents",
+          "items"
+        ],
+        "title": "SharedAisleOut",
+        "type": "object"
+      },
+      "SharedGroceryListOut": {
+        "properties": {
+          "aisles": {
+            "items": {
+              "$ref": "#/components/schemas/SharedAisleOut"
+            },
+            "title": "Aisles",
+            "type": "array"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "total_est_cents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Est Cents"
+          }
+        },
+        "required": [
+          "total_est_cents",
+          "expires_at",
+          "aisles"
+        ],
+        "title": "SharedGroceryListOut",
+        "type": "object"
+      },
+      "SharedItemOut": {
+        "properties": {
+          "est_cost_cents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Est Cost Cents"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "qty": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Qty"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          }
+        },
+        "required": [
+          "name",
+          "qty",
+          "unit",
+          "est_cost_cents"
+        ],
+        "title": "SharedItemOut",
+        "type": "object"
+      },
       "StepIn": {
         "properties": {
           "text": {
@@ -3233,6 +3588,65 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/v1/grocery-items/{item_id}": {
+      "patch": {
+        "description": "Check or uncheck an item of your own list.",
+        "operationId": "updateGroceryItem",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Item Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GroceryItemPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroceryItemOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Grocery Item",
+        "tags": [
+          "grocery"
+        ]
+      }
+    },
     "/v1/health": {
       "get": {
         "operationId": "getHealth",
@@ -3866,6 +4280,271 @@
         "summary": "Get Plan",
         "tags": [
           "plans"
+        ]
+      }
+    },
+    "/v1/plans/{plan_id}/grocery-list": {
+      "get": {
+        "description": "The plan's list grouped by aisle with subtotals. It is built from the plan on the first\nrequest; later requests return the saved list (use the rebuild endpoint after the plan\nchanges). Items are priced from overrides, cached prices and the seed; none from a model.",
+        "operationId": "getGroceryList",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Plan Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroceryListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Grocery List",
+        "tags": [
+          "grocery"
+        ]
+      }
+    },
+    "/v1/plans/{plan_id}/grocery-list/export": {
+      "get": {
+        "description": "Download the list (built first if needed) as plain text or CSV.",
+        "operationId": "exportGroceryList",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Plan Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "text",
+              "enum": [
+                "text",
+                "csv"
+              ],
+              "title": "Format",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The list as plain text or CSV."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Export Grocery List",
+        "tags": [
+          "grocery"
+        ]
+      }
+    },
+    "/v1/plans/{plan_id}/grocery-list/rebuild": {
+      "post": {
+        "description": "Rebuild the list from the plan's current dinners and pantry. Items that are still on the\nlist stay checked; share settings are kept.",
+        "operationId": "rebuildGroceryList",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Plan Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroceryListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Rebuild Grocery List",
+        "tags": [
+          "grocery"
+        ]
+      }
+    },
+    "/v1/plans/{plan_id}/grocery-list/share": {
+      "delete": {
+        "description": "Revoke the link. It stops working at once. Revoking a list that is not shared is fine.",
+        "operationId": "revokeGroceryShare",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Plan Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Revoke Grocery Share",
+        "tags": [
+          "grocery"
+        ]
+      },
+      "post": {
+        "description": "Make a read-only link to the list (built first if needed). It expires after 7 days.\nAsking again while a link is live returns that link with 200.",
+        "operationId": "createGroceryShare",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Plan Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroceryShareOut"
+                }
+              }
+            },
+            "description": "A live link already exists."
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroceryShareOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Grocery Share",
+        "tags": [
+          "grocery"
         ]
       }
     },
@@ -4774,6 +5453,50 @@
         "summary": "Update Recipe",
         "tags": [
           "recipes"
+        ]
+      }
+    },
+    "/v1/share/{token}": {
+      "get": {
+        "description": "The public, read-only list behind a share link. No sign-in. 404 for any token that is\nunknown, revoked or expired.",
+        "operationId": "getSharedGroceryList",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedGroceryListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Shared Grocery List",
+        "tags": [
+          "grocery",
+          "share"
         ]
       }
     }
