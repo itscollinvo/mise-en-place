@@ -407,6 +407,23 @@ async def _usage(maker: Maker, user: uuid.UUID) -> int:
     return int(used or 0)
 
 
+def _assert_alternative_keeps_week_unique(
+    plan: dict[str, Any], meal: dict[str, Any], alt: dict[str, Any]
+) -> None:
+    """An alternative may not duplicate a dinner that stays. The one recipe it may take is the
+    one the swapped dinner's unlocked leftover dependent has now: that dinner is re-solved with
+    the swap (the alternative reports it as `dependent`), so the week stays seven different
+    recipes. Recipe ids are new on every run, so which plan comes out varies, and whether a
+    producer's alternatives include its dependent's recipe varies with it."""
+    dependent = alt["dependent"]
+    freed_day = None if dependent is None else dependent["day"]
+    stays = {m["recipe_id"] for m in plan["meals"] if m["day"] not in (meal["day"], freed_day)}
+    assert alt["recipe_id"] not in stays, alt
+    if dependent is not None:
+        assert dependent["day"] == meal["day"] + 1
+        assert dependent["recipe_id"] not in stays and dependent["recipe_id"] != alt["recipe_id"]
+
+
 async def _a_swappable_meal(client: httpx.AsyncClient, plan: dict[str, Any]) -> tuple[Any, Any]:
     """A meal that has alternatives, and those alternatives (every library recipe has a price)."""
     for meal in plan["meals"]:
@@ -430,8 +447,8 @@ def test_lock_alternatives_and_swap_end_to_end() -> None:
             alternatives = found["alternatives"]
             assert 1 <= len(alternatives) <= 3
             assert found["plan_updated_at"] == plan["updated_at"]
-            week_recipes = {m["recipe_id"] for m in plan["meals"]}
-            assert all(a["recipe_id"] not in week_recipes for a in alternatives)
+            for alt in alternatives:
+                _assert_alternative_keeps_week_unique(plan, meal, alt)
             assert all(a["total_est_cents"] <= plan["budget_cents"] for a in alternatives)
             # Asking is free and changes nothing.
             assert (await _plan_row(maker, plan["id"])).updated_at.isoformat() == stamp
@@ -481,6 +498,76 @@ def test_lock_alternatives_and_swap_end_to_end() -> None:
         assert await _usage(maker, me) == used_before  # edits do not use a plan generation
         row = await _plan_row(maker, plan["id"])
         assert row.status == "ready" and row.job_id is None
+
+    _run(body)
+
+
+def test_every_alternative_keeps_the_week_unique_and_can_be_swapped_in() -> None:
+    """Over every dinner of a plan, not just the first with an alternative: no alternative
+    repeats a dinner that stays (a leftover dependent that is re-solved with the swap may hand
+    over its recipe), and swapping such an alternative in leaves seven different recipes within
+    budget, keeps a locked dinner, and uses no plan generation."""
+
+    async def body(maker: Maker, me: uuid.UUID, _other: uuid.UUID) -> None:
+        await _seed_library(maker, me)
+        async with _client(maker, me) as client:
+            plan = await _build(maker, client)
+            assert plan["status"] == "ready", plan
+            used_before = await _usage(maker, me)
+            week_recipes = {m["recipe_id"] for m in plan["meals"]}
+            listed = 0
+            exchanges = []
+            for meal in plan["meals"]:
+                r = await client.get(f"/v1/plans/{plan['id']}/meals/{meal['id']}/alternatives")
+                assert r.status_code == 200, r.text
+                alternatives = r.json()["alternatives"]
+                assert len(alternatives) <= 3
+                assert len({a["recipe_id"] for a in alternatives}) == len(alternatives)
+                for alt in alternatives:
+                    listed += 1
+                    _assert_alternative_keeps_week_unique(plan, meal, alt)
+                    assert alt["recipe_id"] != meal["recipe_id"]
+                    assert alt["total_est_cents"] <= plan["budget_cents"]
+                    if alt["recipe_id"] in week_recipes:
+                        exchanges.append((meal, alt))
+            assert listed, "no dinner of the plan has an alternative"
+            assert await _usage(maker, me) == used_before
+
+            # An alternative that takes the recipe of the leftover dependent (when this plan
+            # has one) can be swapped in: the dependent gives that recipe up.
+            for meal, alt in exchanges[:1]:
+                other = next(
+                    (
+                        m
+                        for m in plan["meals"]
+                        if m["day"] not in (meal["day"], alt["dependent"]["day"])
+                        and m["leftover_from_day"] is None
+                        and not any(x["leftover_from_day"] == m["day"] for x in plan["meals"])
+                    ),
+                    None,
+                )  # an unrelated dinner to lock; without one the swap runs unlocked
+                version = plan["updated_at"]
+                if other is not None:
+                    locked = await client.patch(
+                        f"/v1/plans/{plan['id']}/meals/{other['id']}", json={"locked": True}
+                    )
+                    assert locked.status_code == 200, locked.text
+                    version = locked.json()["updated_at"]
+                r = await client.post(
+                    f"/v1/plans/{plan['id']}/meals/{meal['id']}/swap",
+                    json={"recipe_id": alt["recipe_id"], "expected_updated_at": version},
+                )
+                assert r.status_code == 200, r.text
+                swapped = r.json()
+                after = {m["day"]: m for m in swapped["meals"]}
+                assert after[meal["day"]]["recipe_id"] == alt["recipe_id"]
+                assert after[alt["dependent"]["day"]]["recipe_id"] != alt["recipe_id"]
+                if other is not None:
+                    assert after[other["day"]]["recipe_id"] == other["recipe_id"]
+                    assert after[other["day"]]["locked"] is True
+                assert len({m["recipe_id"] for m in swapped["meals"]}) == 7
+                assert swapped["total_est_cents"] <= swapped["budget_cents"]
+        assert await _usage(maker, me) == used_before
 
     _run(body)
 
@@ -611,7 +698,17 @@ def test_a_swap_that_races_another_change_fails_without_writing() -> None:
             plan = await _build(maker, client)
             meal, found = await _a_swappable_meal(client, plan)
             chosen = found["alternatives"][0]["recipe_id"]
-            victim = next(m for m in plan["meals"] if m["id"] != meal["id"])
+            # A dinner unrelated to the swapped one. The lock `another_tab` lands stays for the
+            # races after it, and a locked dinner that reuses the swapped dinner's leftovers
+            # makes the swap refuse (`locked_dependent`) before it can go stale. Which dinners
+            # are linked varies with the plan, which varies per run (recipe ids are random).
+            victim = next(
+                m
+                for m in plan["meals"]
+                if m["id"] != meal["id"]
+                and m["leftover_from_day"] != meal["day"]
+                and meal["leftover_from_day"] != m["day"]
+            )
             plan_id = uuid.UUID(plan["id"])
             before = {r.day: r.recipe_id for r in await _meals(maker, plan["id"])}
 
